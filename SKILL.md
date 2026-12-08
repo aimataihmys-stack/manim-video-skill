@@ -1,17 +1,17 @@
 ---
 name: manim-video
-description: "Manim Community Edition (v0.20–v0.22+) animation production skill for 3Blue1Brown-style math, Korean math-education, algorithm, equation-derivation, architecture, and paper explainer videos — with verified CE APIs, Korean/CJK typography & XeLaTeX+kotex support, reusable math helpers, and ffmpeg contact-sheet visual QA."
-version: 2.0.0
+description: "Manim Community Edition (v0.20.1–v0.22, verified on v0.22.1) animation production skill for 3Blue1Brown-style math, Korean math-education, algorithm, equation-derivation, architecture, and paper explainer videos — with executed doc examples, MathTex splitting rules for v0.20.1+, Korean/CJK typography & XeLaTeX+kotex support, reusable math helpers, LaTeX error diagnosis, and ffmpeg contact-sheet visual QA."
+version: 2.1.0
 license: MIT
-author: "aimataihmys-stack (v2.0 standalone edition; derived from SHL0MS & Hermes Agent MIT skill)"
+author: "aimataihmys-stack (standalone edition; derived from SHL0MS & Hermes Agent MIT skill)"
 platforms: [macos, linux, windows]
 ---
 
-# Manim Video Production Pipeline (v2.0)
+# Manim Video Production Pipeline (v2.1)
 
 ## When to Use
 
-Use this skill when creating or refining programmatic animations with **Manim Community Edition (CE v0.20–v0.22+)**:
+Use this skill when creating or refining programmatic animations with **Manim Community Edition** (CE v0.20.1–v0.22; every example here is executed against v0.22.1, the recommended release):
 - Mathematical concept explainers (especially K-12 / Korean middle & high school math, geometry, functions, calculus, linear algebra)
 - Step-by-step equation derivations and visual proofs
 - Algorithm and data-structure walkthroughs
@@ -28,43 +28,39 @@ This is educational cinema. Every frame teaches; every animation reveals structu
 
 1. **Articulate the narrative arc before coding.** Identify the core misconception, the "aha moment", and the visual journey from intuition to formalism. Write `plan.md` first.
 2. **Geometry before algebra.** Show the visual pattern first, then earn the equation.
-3. **Opacity layering directs attention.** Primary active content at `1.0`, supporting context shapes at `0.25–0.40`, structural grids/axes at `0.15–0.22`.
-4. **Breathing room is mandatory.** Never jump straight from one animation to the next. Follow every reveal with `self.wait()` (`1.0–3.0s` depending on reading load).
-5. **Cohesive visual language.** Share one palette, typography scale, and semantic color map across all scenes. Once a color means a concept (e.g., horizontal run = orange, vertical rise = green), keep that meaning throughout.
-6. **Visual QA is non-negotiable.** Never ship from code inspection alone — extract timestamped stills and a labeled contact sheet via `scripts/qa_frames.py`, inspect every stage for text overlap, clipping, and ghost layers, and fix before final `-qh` rendering.
+3. **Opacity layering directs attention.** Primary content at `1.0`, supporting shapes at `0.25–0.40`, grids/axes at `0.15–0.22`.
+4. **Breathing room is mandatory.** Follow every reveal with `self.wait()` (`1.0–3.0s` depending on reading load).
+5. **Cohesive visual language.** One palette, one typography scale, one semantic color map across all scenes.
+6. **Visual QA is non-negotiable.** Never ship from code inspection alone — extract a contact sheet with `scripts/qa_frames.py`, inspect it, and fix before the final `-qh` render.
 
 ---
 
-## Prerequisites & Runtime Invocation
+## Setup and Running
 
-Run the environment checker first:
-
-```bash
-bash scripts/setup.sh
-```
-
-Required stack:
-- **Python 3.10+** (recommend **Python 3.12** for Manim CE v0.20–v0.22+)
-- **Manim Community Edition v0.20+** (verified on **v0.22.1**)
-- **LaTeX**: `pdflatex` (ASCII math) or `xelatex` + `kotex` (Korean inside `Tex`/`MathTex`/`BarChart`/`BulletedList`)
-- **ffmpeg**: scene stitching, audio muxing, GIF export, and contact-sheet visual QA (`scripts/qa_frames.py`)
-
-### Running Manim When Not Globally Installed (`uvx` Fallback)
-
-Use `scripts/run_manim.sh` (automatically picks global `manim` or falls back to `uvx --python 3.12 --from manim manim`):
+`SKILL_DIR` below is the folder that contains this `SKILL.md` (for example `~/.claude/skills/manim-video`). Run commands from the user's project folder.
 
 ```bash
-bash scripts/run_manim.sh -ql script.py SceneName
-bash scripts/run_manim.sh -qh script.py SceneName
+bash "$SKILL_DIR/scripts/setup.sh"                                   # check Python, Manim, LaTeX, ffmpeg, fonts
+bash "$SKILL_DIR/scripts/run_manim.sh" -ql script.py SceneName       # draft render
+bash "$SKILL_DIR/scripts/run_manim.sh" -qh script.py SceneName       # final render
+bash "$SKILL_DIR/scripts/run_manim.sh" --python-exec check.py        # plain Python with manim importable
 ```
 
-Or invoke `uvx` directly:
+`run_manim.sh` uses a local Python that can `import manim` if there is one, otherwise `uvx --python 3.12 --from manim` (never the macOS system Python 3.9 — Manim needs 3.10+). Overrides: `MANIM_VERSION=0.22.1` pins the uvx version, `MANIM_UVX=/path/to/uvx`, `MANIM_PYTHON=3.12`, `MANIM_RUNNER=local|uvx`; `--which` prints what will be used. Details: `references/rendering.md`.
 
-```bash
-uvx --python 3.12 --from manim manim -ql script.py SceneName
-```
+Required: Python 3.10+ for Manim (3.12 recommended), Manim CE v0.20.1+ (v0.22.1 recommended), LaTeX (`pdflatex`; `xelatex` + `kotex` only for Korean inside LaTeX), `ffmpeg`.
 
-> **macOS warning:** Do not let `uvx` default to system Python 3.9 — Manim CE v0.20+ requires Python 3.10+ (Python 3.9 fails with `ModuleNotFoundError: importlib_metadata`).
+### Using the Helper Kit (`lib/manim_kit.py`) in a Project
+
+The kit is one file; the module name is `manim_kit`. Pick one way and keep it:
+
+| Situation | Do this | Import |
+|-----------|---------|--------|
+| Rendering through `run_manim.sh` (default) | Nothing — the launcher adds `$SKILL_DIR/lib` to `PYTHONPATH` | `from manim_kit import korean_text, caption_card` |
+| Project must be self-contained (shared, archived, another machine) | `cp "$SKILL_DIR/lib/manim_kit.py" .` | same |
+| Running plain `manim` | `PYTHONPATH="$SKILL_DIR/lib" manim -ql script.py SceneName` | same |
+
+Do not write `from lib.manim_kit import ...` in new scripts: it only resolves when the skill root is on `sys.path`, and `lib` is a common package name that collides with a project's own `lib/`. (It keeps working for existing scripts.)
 
 ---
 
@@ -88,120 +84,44 @@ uvx --python 3.12 --from manim manim -ql script.py SceneName
 PLAN (plan.md) -> CODE (script.py) -> DRAFT RENDER (-ql) -> VISUAL QA (qa_frames.py) -> FIX -> FINAL RENDER (-qh) -> STITCH / AUDIO
 ```
 
-1. **PLAN** — Write `plan.md` with target audience, misconception, aha moment, palette, scene breakdown, and narration/caption beats.
-2. **CODE** — Write `script.py` using shared constants or `lib/manim_kit.py` helpers. Keep scenes independently renderable (or use `self.next_section()` for single-scene continuity).
-3. **DRAFT RENDER** — Iterate fast at `-ql` (`480p15`); inspect dense typography stills at `-qm` (`720p30`).
-4. **VISUAL QA (Mandatory)** — Generate timestamped frames + a contact sheet:
-   ```bash
-   python3 scripts/qa_frames.py media/videos/script/480p15/SceneName.mp4 --out qa_out --interval 3
-   ```
-   Inspect `qa_out/contact_sheet.jpg` for: overlapping labels, card-vs-graph collisions, edge clipping, broken Hangul/tofu, and ghost text layers.
-5. **PRODUCTION RENDER** — Re-render approved scenes at `-qh` (`1080p60`).
-6. **STITCH & AUDIO (optional)** — Concatenate scenes and mux voiceover/BGM with `ffmpeg` (see `references/rendering.md` and `references/korean-and-typography.md`).
-
-### Standard Project Structure
-
-```
-project-name/
-├── plan.md               # Narrative arc, palette, beat-by-beat plan
-├── manim.cfg             # Optional project defaults (all settings under [CLI])
-├── script.py             # Scene classes (optionally importing manim_kit.py)
-├── concat.txt            # ffmpeg scene list (multi-scene projects)
-├── qa_out/               # Extracted QA frames + contact_sheet.jpg
-├── final.mp4             # Stitched final video
-└── media/                # Auto-generated by Manim
-```
+1. **PLAN** — `plan.md`: audience, misconception, aha moment, palette, scene breakdown, narration/caption beats (template and project layout: `references/scene-planning.md`).
+2. **CODE** — `script.py` with shared constants or `manim_kit` helpers. Keep scenes independently renderable (or use `self.next_section()`).
+3. **DRAFT RENDER** — iterate at `-ql`; check dense typography at `-qm`.
+4. **VISUAL QA (mandatory)** — `python3 "$SKILL_DIR/scripts/qa_frames.py" media/videos/script/480p15/SceneName.mp4 --out qa_out --interval 3`, then inspect `qa_out/contact_sheet.jpg` for overlapping labels, card-vs-graph collisions, edge clipping, broken Hangul, and ghost text layers.
+5. **PRODUCTION RENDER** — re-render approved scenes at `-qh`.
+6. **STITCH & AUDIO (optional)** — `ffmpeg` concat / narration / BGM (`references/rendering.md`).
 
 ---
 
-## Typography & Language Policy
+## Core Rules (What Goes Wrong Most Often)
 
-Do **not** blindly enforce `"Menlo"` on Korean/CJK text. Menlo and DejaVu Sans Mono lack Hangul glyphs and trigger fallback/tofu issues. Meanwhile, Hangul syllables are full-width square (`전각`), so Korean sans-serif fonts render cleanly in Pango without Latin proportional kerning artifacts.
+### Layout and Korean Text
+1. **Korean fonts.** Never force `"Menlo"` on Hangul (no Hangul glyphs → tofu). Resolve fonts at runtime with `pick_korean_font()` / `pick_mono_font()`; minimum `font_size=18`, prefer `22–28` for Korean captions. → `references/korean-and-typography.md`
+2. **No `Write()` on Korean `Text`.** It exposes split jamo strokes. Use `FadeIn(..., shift=...)`, `GrowFromCenter`, or `ReplacementTransform`; keep `Write()` for `MathTex` and short Latin labels.
+3. **No ghost text layers.** Do not dim old labels with `set_opacity(0.1)` and leave them: `self.play(FadeOut(old_labels), old_shapes.animate.set_opacity(0.20))` — remove text, dim geometry only.
+4. **Graph vs side card.** Shift the plane left, clip curves before the card (`clip_x_for_card`), flip right-edge labels inward, and keep `z_index` layers explicit (plane `0`, curve `4`, fills `10–15`, markers `20`, dots `25`, label boxes `30`, cards `40`, caption `50`). → `references/math-education.md`
+5. **Right-angle markers on coordinate planes.** `RightAngle` can land in the wrong quadrant; use `right_angle_marker()` / `slope_triangle()` from the kit.
+6. **Preserve unit structure.** For `2배`/`3배` slope triangles keep the `1배` unit shapes visible inside the larger one and state the count (`1배 3개가 모여 3배`).
+7. **Edges and width.** `.to_edge(..., buff >= 0.4)` (`0.26–0.35` only for full-width caption bars), clamp long text with `scale_to_fit_width(config.frame_width - 1.2)`, never animate a mobject that was not added.
 
-| Text Role | Korean / Bilingual | English-only / Code |
-|-----------|-------------------|---------------------|
-| **Titles, captions, UI cards** | `Pretendard` → `Apple SD Gothic Neo` → `Noto Sans CJK KR` → `NanumGothic` → `Malgun Gothic` | `Menlo` / `JetBrains Mono` / `DejaVu Sans Mono` (or bold sans for 1–3 word titles `>= 48`) |
-| **Code & technical labels** | `D2Coding` → Korean sans fallback | `JetBrains Mono` → `SF Mono` → `Menlo` → `DejaVu Sans Mono` |
-| **Formulas** | `MathTex(r"...")` (keep prose in `Text()`, or enable `korean_tex_template()` with `xelatex` + `kotex`) | `MathTex(r"...")` |
+### `MathTex` (Rules Changed in CE v0.20 — Old Tutorials Are Wrong)
+8. **Raw strings always:** `MathTex(r"\frac{1}{2}")`.
+9. **Parts come only from separate arguments or `{{...}}` groups**, and `{{` opens a group only at the start of the string or right after a space. `{{m}}{{c^2}}`, `({{C}}`, `\frac{{{b}}}{{{a}}}` stay unsplit **without any error**. Safest: `MathTex("a^2", "+", "b^2", "=", "c^2")`.
+10. **`TransformMatchingTex` matches parts by exact `tex_string`.** Text between `{{}}` groups keeps its spaces (`" + "`), so `key_map={"+": "-"}` needs `+` and `-` to be parts of their own (separate arguments). CE uses `key_map=` / `transform_mismatches=True` (not ManimGL `matched_keys=`).
+11. **`substrings_to_isolate` / `tex_to_color_map` are for color only** — they add no parts, so they do not help `TransformMatchingTex`, `eq[i]`, or `index_labels(eq)`. `set_color_by_tex` is an exact match and silently does nothing on a near miss. (`t2c=` on `MathTex` is ManimGL-only; `get_parts_by_tex` was removed.)
+12. **Verify the split while drafting:** `print([p.tex_string for p in eq])`, or the kit's `split_mathtex`, `color_mathtex`, `tex_match_report`, which raise instead of failing silently. Full rules, table, and version notes → `references/equations.md`.
+13. **A LaTeX compile failed?** `python3 "$SKILL_DIR/scripts/tex_doctor.py" media` prints the real error with cause and fix. → `references/troubleshooting.md`
 
-Use `lib/manim_kit.py`'s `pick_korean_font()` and `pick_mono_font()` (backed by `manimpango.list_fonts()`) so scripts adapt across macOS, Linux, and Windows automatically. Minimum readable size: `font_size=18` (prefer `22–28` for Korean classroom captions/labels).
+### Korean Inside LaTeX
+14. **`pdflatex` crashes on Hangul**, including hidden `Tex` mobjects: `Brace.get_text()`, `BulletedList`, `BarChart(bar_names=...)`, `Title`, `Axes.get_x_axis_label("한글")`, `\text{한글}`. Either build Pango `Text` (`brace.put_at_tip(Text(...))`, `korean_bullet_list(...)`), or call `use_korean_tex()` (XeLaTeX + kotex, Hangul font matched to the Pango font, clear error if the toolchain is missing).
+15. **Even with kotex, bare Hangul in math mode vanishes without an error** (`MathTex(r"기울기 = m")`, `axes.get_x_axis_label("시간")`). Wrap it in `\text{...}` or pass a `Text` object.
 
----
+### Verified CE v0.19–v0.22 Signatures (No ManimGL Leakage)
+16. `Sector(radius=2, ...)` · `Code(code_string=..., language="python", paragraph_config={"font_size": 20})` · `always_redraw(lambda: Brace(square, UP))` · `not_quite_there(smooth, 0.7)` · `turn_animation_into_updater(Rotating(gear, angle=TAU, run_time=8), cycle=True)` · `Graph(..., layout="tree", layout_config={"root_vertex": 1})` · `manim.cfg` keys under `[CLI]`.
+17. **Counters:** no `font=` on `DecimalNumber`; animate with `ChangeDecimalToValue(counter, 1000)` or a `ValueTracker`, never `counter.animate.set_value(...)`.
+18. **`VGroup` vs `Group`:** `Text` is a `VMobject`, so `VGroup(rect, Text("라벨"))` is fine. Use `Group` for `ImageMobject` mixes and for cleanup: `FadeOut(Group(*self.mobjects))`.
 
-## Battle-Tested Critical Rules (Manim CE v0.20–v0.22+)
-
-### 1. Korean / CJK Text Animations
-Never use stroke-by-stroke `Write()` on Korean `Text` headlines or sentences — it can momentarily reveal split Hangul jamo strokes. Use `FadeIn(..., shift=...)`, `GrowFromCenter`, or `ReplacementTransform` for Korean text; reserve `Write()` for `MathTex` formulas or short Latin labels.
-
-```python
-title = Text("직선의 기울기는 왜 일정할까?", font=KFONT, font_size=44, weight=BOLD)
-self.play(FadeIn(title, shift=DOWN * 0.15), run_time=1.2)
-```
-
-### 2. Avoid Ghost Text-Layer Clutter
-Never dim old text/label boxes with `set_opacity(0.1)` and leave them behind a new stage. Label boxes retain background fills and high `z_index`, causing illegible overlapping text in later beats.
-
-```python
-# GOOD: remove old text/label boxes completely; dim geometry-only shapes if context is needed
-self.play(FadeOut(old_labels), old_shapes.animate.set_opacity(0.20))
-
-# BAD: dimming a group that still contains Text / label_box objects
-self.play(old_labeled_group.animate.set_opacity(0.12))
-```
-
-### 3. Keep Graph Lines & Labels Clear of Side Info Cards
-When pairing a coordinate plane (left) with an explanatory card (right):
-- Shift the plane left (`plane.shift(LEFT * 1.2)`) and clip plotted lines/curves cleanly before the card's left edge.
-- Flip right-side vertical labels inward (`LEFT` instead of `RIGHT`) when an element approaches the info card.
-- Keep `z_index` layers explicit: plane `0`, main curve `4`, triangles/fills `10–15`, right-angle markers `20`, point dots `25`, label boxes `30`, info cards `40`, bottom caption card `50`.
-
-### 4. Exact Right-Angle Markers on Coordinate Geometry
-Manim's `RightAngle` can flip into the wrong quadrant depending on segment orientation or non-square axis scaling. Draw corner markers explicitly with unit vectors derived from `plane.c2p(...)` (available as `right_angle_marker()` in `lib/manim_kit.py`):
-
-```python
-def right_angle_marker(plane, corner_xy, run_sign=1, rise_sign=1, size=0.20, color=YELLOW):
-    c = plane.c2p(*corner_xy)
-    ux = plane.c2p(1, 0) - plane.c2p(0, 0); ux = ux / np.linalg.norm(ux)
-    uy = plane.c2p(0, 1) - plane.c2p(0, 0); uy = uy / np.linalg.norm(uy)
-    dx = -ux * size * run_sign
-    dy = uy * size * rise_sign
-    m = VMobject(color=color, stroke_width=5.5)
-    m.set_points_as_corners([c + dx, c + dx + dy, c + dy])
-    m.set_z_index(20)
-    return m
-```
-
-### 5. Slope / Constant-Rate Explainers: Preserve Unit Structure
-When demonstrating that slope or rate of change stays constant for `2배`/`3배` triangles, **do not replace the `1배` unit triangles with only one giant triangle**. Keep shape-only `1배` unit triangles visible inside the larger scaled triangle (dropping redundant unit labels to avoid clutter), state the count explicitly (`1배 3개가 모여 3배`), and fade them out cleanly as a group before the next stage.
-
-### 6. Verified Manim CE v0.20–v0.22+ API Pitfalls (No ManimGL Leakage)
-- **Raw strings for LaTeX**: always `MathTex(r"\frac{1}{2}")`.
-- **Splitting `MathTex` before coloring or morphing**: `set_color_by_tex()` and `TransformMatchingTex()` fail on single unsplit strings. Split with `{{...}}` double braces, multiple args, or `substrings_to_isolate=[...]`. Never use ManimGL-only `MathTex(..., t2c=...)` or `TransformMatchingTex(..., matched_keys=...)` — CE uses `tex_to_color_map={...}`, `key_map={...}`, and `transform_mismatches=True`.
-- **Hidden LaTeX (`Tex`) mobjects that crash on Hangul under `pdflatex`**: `Brace.get_text()`, `BulletedList`, `BarChart(bar_names=...)`, `Axes.get_x_axis_label("한글")`, `\text{한글}` inside `MathTex`. Either set `config.tex_template = korean_tex_template()` (`xelatex` + `kotex`) or construct Pango `Text(...)` directly (`brace.put_at_tip(Text(...))`, `korean_bullet_list(...)`).
-- **`VGroup` vs `Group` (accurate rule)**: `Text` and `MarkupText` **are** `VMobject`s — `VGroup(rect, Text("라벨"))` works cleanly. Use `Group` when mixing non-`VMobject`s such as `ImageMobject` or `ValueTracker`, and always use `FadeOut(Group(*self.mobjects))` for scene cleanup.
-- **Animated number counters**: Never pass `font=` to default `DecimalNumber` (uses `MathTex`, raises `TypeError`), and never use `counter.animate.set_value(1000)` (morphs `"0"` directly into `"1000"`). Use `ChangeDecimalToValue(counter, 1000)` or a `ValueTracker` updater.
-- **Current CE v0.19–v0.22 signatures**:
-  - `Sector(radius=2, ...)` (not `outer_radius=2`)
-  - `Code(code_file=..., paragraph_config={"font_size": 20})` or `Code(code_string=..., language="python")` (not `code=` or top-level `font_size=`)
-  - `always_redraw(lambda: Brace(square, UP))` (takes one zero-arg callable)
-  - `not_quite_there(smooth, 0.7)` or `not_quite_there(proportion=0.7)` (not `not_quite_there(0.7)`)
-  - `turn_animation_into_updater(Rotating(gear, angle=TAU, run_time=8), cycle=True)` (not `rate=`)
-  - `Graph(..., layout="tree", layout_config={"root_vertex": 1})` (not `root=`)
-  - `manim.cfg`: place `background_color`, `quality`, `media_dir`, `tex_template` under `[CLI]` (there is no `[renderer]` or `[tex]` section).
-- **Edge buffer & width clamping**: keep `.to_edge(..., buff >= 0.4)` (or `0.26–0.35` only for dedicated full-width caption bars with explicit safe margins), clamp long text with `scale_to_fit_width(config.frame_width - 1.2)`, and never animate a mobject before adding it to the scene.
-
----
-
-## Performance & Quality Presets
-
-| Flag | Resolution | FPS | Purpose |
-|------|-----------|-----|---------|
-| `-ql` | 854×480 | 15 | Fast layout & timing iteration |
-| `-qm` | 1280×720 | 30 | Typography / Korean label verification & web delivery |
-| `-qh` | 1920×1080 | 60 | Final production render |
-| `-qk` | 3840×2160 | 60 | 4K export |
-
-Always iterate at `-ql`, verify frames with `scripts/qa_frames.py`, then render final `-qh`.
+The error-message → fix table for these is in `references/troubleshooting.md`.
 
 ---
 
@@ -209,12 +129,14 @@ Always iterate at `-ql`, verify frames with `scripts/qa_frames.py`, then render 
 
 | Path | Purpose |
 |------|---------|
-| `scripts/setup.sh` | Checks Python, Manim CE (`PATH` or `uvx` Python 3.12), LaTeX (`pdflatex`/`xelatex`/`kotex`), `ffmpeg`, and installed Korean/mono Pango fonts |
-| `scripts/run_manim.sh` | Portable Manim launcher with automatic `uvx --python 3.12 --from manim` fallback |
-| `scripts/qa_frames.py` | Extracts timestamped frames, creates a labeled `contact_sheet.jpg`, and verifies resolution/duration/fps via `ffprobe` |
-| `lib/manim_kit.py` | Reusable Korean & math-education Manim helpers: palettes, font auto-detection, `korean_tex_template()`, `caption_card`, `info_card`, `label_box`, `right_angle_marker`, `slope_triangle`, `korean_bullet_list`, `safe_fadeout` |
-| `examples/smoke_korean_math.py` | End-to-end verified Korean math demo scene exercising typography, slope unit triangles, formula morphing, and animated counters |
-| `tests/verify_skill.py` | Automated skill self-test (frontmatter, links, banned broken API patterns, syntax, optional `--render` Manim v0.22+ smoke check) |
+| `scripts/setup.sh` | Environment check: Manim through the launcher, LaTeX (`pdflatex`/`xelatex`/`kotex`/`dvisvgm`), `ffmpeg`, Korean/mono Pango fonts |
+| `scripts/run_manim.sh` | Launcher: local Manim or `uvx` fallback, `MANIM_VERSION` pin, puts the kit on `PYTHONPATH` |
+| `scripts/qa_frames.py` | Timestamped frames + labeled `contact_sheet.jpg`, resolution/duration/fps via `ffprobe` |
+| `scripts/tex_doctor.py` | Explains a failed LaTeX compile from Manim's `.log`: real error lines, cause, fix |
+| `lib/manim_kit.py` | Palettes + `set_default_palette`, cached font detection, `use_korean_tex` / `korean_tex_template`, MathTex helpers (`split_mathtex`, `color_mathtex`, `tex_match_report`), `caption_card`, `info_card`, `label_box`, `korean_bullet_list`, `make_math_plane`, `right_angle_marker`, `slope_triangle`, `safe_fadeout` |
+| `examples/smoke_korean_math.py` | Korean slope lesson scene: typography, unit triangles, formula morph, counter |
+| `examples/smoke_korean_tex.py` | Korean-inside-LaTeX scene (XeLaTeX + kotex) with a split formula morph |
+| `tests/verify_skill.py` | Self-test: static checks, every doc example executed against Manim, kit unit tests, optional `--render` |
 
 ---
 
@@ -222,27 +144,28 @@ Always iterate at `-ql`, verify frames with `scripts/qa_frames.py`, then render 
 
 | File | Contents |
 |------|----------|
-| `references/korean-and-typography.md` | Korean/CJK fonts, `Write()` jamo rule, `XeLaTeX`+`kotex`, hidden `Tex` traps, Korean reading speed & `edge-tts` narration |
-| `references/math-education.md` | Korean K-12 math video patterns: unit-structure preservation, coordinate right-angle markers, ghost-label ban, 5-stage classroom arcs, light/9:16 templates |
-| `references/animations.md` | Creation, removal, transforms, `TransformMatchingTex`, rate functions, `mobject.always`, `always_redraw`, `TracedPath`, `ShowPassingFlash` |
+| `references/korean-and-typography.md` | Korean/CJK fonts, `Write()` jamo rule, `XeLaTeX`+`kotex` (font and size matching), hidden-`Tex` traps, reading speed, `edge-tts` narration |
+| `references/math-education.md` | K-12 math video patterns: unit-structure preservation, right-angle markers, ghost-label ban, `z_index` table, classroom arcs, light/9:16 templates |
+| `references/equations.md` | `MathTex` splitting rules (v0.20.1+), `TransformMatchingTex`, coloring, `index_labels()`, matrices/cases, Korean LaTeX, version notes |
+| `references/animations.md` | Creation, removal, transforms, rate functions, `mobject.always`, `always_redraw`, `TracedPath`, `ShowPassingFlash` |
 | `references/mobjects.md` | Text/MathTex, shapes, `Sector`, `Code` (v0.19+), `VGroup` vs `Group`, `Table`, matrices, CSG booleans, nonlinear transforms |
-| `references/equations.md` | Raw strings, `{{...}}` splitting, `tex_to_color_map`, `TransformMatchingTex`, `index_labels()`, matrices/cases, Korean LaTeX |
 | `references/graphs-and-data.md` | `Axes`, `NumberPlane`, `BarChart`, `ChangeDecimalToValue`, `Graph`/`DiGraph`, vector fields, `ComplexPlane`, calculus plots |
-| `references/camera-and-3d.md` | `MovingCameraScene`, `ThreeDScene`, `add_fixed_in_frame_mobjects` vs `add_fixed_orientation_mobjects`, `ZoomedScene`, `LinearTransformationScene` |
-| `references/decorations.md` | `SurroundingRectangle`, `BackgroundRectangle`, `set_stroke(..., background=True)`, `Brace`, arrows, `DashedLine`, `Angle`/`RightAngle`, lifecycle |
+| `references/camera-and-3d.md` | `MovingCameraScene`, `ThreeDScene`, fixed-in-frame vs fixed-orientation labels, `ZoomedScene`, `LinearTransformationScene` |
+| `references/decorations.md` | `SurroundingRectangle`, `BackgroundRectangle`, backstroke, `Brace`, arrows, `DashedLine`, `Angle`/`RightAngle`, annotation lifecycle |
 | `references/updaters-and-trackers.md` | `ValueTracker`, `mobject.always` (v0.20+), `add_updater`, `dt` updaters, `always_redraw`, `turn_animation_into_updater(..., cycle=True)` |
 | `references/visual-design.md` | 12 principles, layout templates (16:9 & 9:16), dark/light/colorblind-safe palettes, bilingual typography, visual hierarchy |
-| `references/scene-planning.md` | Narrative arcs (Discovery, Misconception-Correction, Proof, Comparison, Build-Up), single-vs-multi-scene continuity, `plan.md` template |
-| `references/animation-design-thinking.md` | Animate vs static decision, beat decomposition, pacing & Korean syllable timing, dim-and-reveal, pipeline granularity |
-| `references/paper-explainer.md` | 5-minute research paper explainer workflow, 3 pre-code gates, first-principles equations, ML/Physics/Systems visual patterns |
-| `references/rendering.md` | CLI presets, `manim.cfg` (`[CLI]`), `--save_sections`, `-n start,end`, ffmpeg stitching/audio/GIF, `edge-tts` & `manim-voiceover` |
-| `references/production-quality.md` | Pre-code, pre-render, and ffmpeg contact-sheet post-render QA checklists, spatial coordinate budgets, 6-element cap |
-| `references/troubleshooting.md` | LaTeX/Unicode/Korean errors, `VGroup`/`Group` & `pointwise_become_partial`, Pango tofu, updater conflicts, cache/debugging strategy |
+| `references/scene-planning.md` | Narrative arcs, single-vs-multi-scene continuity, project layout, `plan.md` template, creative divergence prompts |
+| `references/animation-design-thinking.md` | Animate vs static, beat decomposition, pacing & Korean syllable timing, dim-and-reveal, pipeline granularity |
+| `references/paper-explainer.md` | 5-minute paper explainer workflow, 3 pre-code gates, first-principles equations, ML/Physics/Systems patterns |
+| `references/rendering.md` | Launcher options, CLI presets, `manim.cfg` (`[CLI]`), sections, aspect ratios, ffmpeg stitching/audio/GIF, narration options |
+| `references/production-quality.md` | Pre-code / pre-render / post-render checklists, spatial coordinate budgets, 6-element cap |
+| `references/troubleshooting.md` | `tex_doctor` error table, Korean/LaTeX errors, `VGroup`/`Group`, CE API crashes, silent `MathTex` pitfalls, debugging workflow |
 
 ---
 
-## Creative Divergence (Only When Experimental/Unconventional Style Is Requested)
+## Verifying the Skill Itself
 
-When the user explicitly asks for an experimental or fresh pedagogical angle, apply one of these before drafting `plan.md`:
-- **SCAMPER**: Substitute the visual metaphor (e.g., number line → winding circle), Combine geometric + algebraic views side-by-side, Reverse the derivation from result to axiom, Modify a parameter drastically (10× zoom/rate), or Eliminate notation to explain purely through motion.
-- **Assumption Reversal**: List standard textbook conventions (left-to-right, static figure, symbol-first) and invert one deliberately to reveal hidden structure.
+```bash
+python3 "$SKILL_DIR/tests/verify_skill.py"            # static checks + (if Manim runs) kit tests and every doc example
+python3 "$SKILL_DIR/tests/verify_skill.py" --render   # also renders the two example scenes and builds a contact sheet
+```
