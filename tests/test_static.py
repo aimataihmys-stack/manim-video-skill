@@ -313,6 +313,14 @@ class TexDoctorTests(unittest.TestCase):
                 for finding in diagnosis.findings:
                     self.assertTrue(finding.cause and finding.fix)
 
+    def test_missing_kotex_gets_the_install_hint(self):
+        # kotex is installed on the machine the fixtures were captured on, so this one case is derived:
+        # the real "File `...sty' not found" log with the file name replaced by kotex.sty.
+        text = (self.FIXTURES / "missing_sty.log").read_text(encoding="utf-8").replace("nosuchpackagexyz.sty", "kotex.sty")
+        diagnosis = tex_doctor.diagnose(text)
+        self.assertEqual(diagnosis.rules, ["missing-kotex"])
+        self.assertIn("collection-langkorean", diagnosis.findings[0].fix)
+
     def test_engine_detection(self):
         self.assertEqual(tex_doctor.diagnose_path(self.FIXTURES / "unicode_pdflatex.log").engine, "pdflatex")
         self.assertEqual(tex_doctor.diagnose_path(self.FIXTURES / "fontspec_missing_font.log").engine, "xelatex")

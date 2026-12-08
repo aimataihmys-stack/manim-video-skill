@@ -811,6 +811,7 @@ class TexDoctorLiveTests(unittest.TestCase):
         missing_pkg.add_to_preamble(r"\usepackage{nosuchpackagexyz}")
         cases = {
             "korean-under-pdflatex": lambda: MathTex(r"\text{기울기}"),
+            "unicode-under-pdflatex": lambda: MathTex("α + β"),
             "nonraw-string": lambda: MathTex("\theta + \beta"),
             "isolation-cut-command": lambda: MathTex(r"\frac{a}{b}", substrings_to_isolate=["a"]),
             "undefined-command": lambda: MathTex(r"\mathscr{L}"),

@@ -119,5 +119,10 @@
   "percent_comment": {
     "rules": [],
     "tex": true
+  },
+  "unicode_greek_pdflatex": {
+    "rules": [
+      "unicode-under-pdflatex"
+    ]
   }
 }
