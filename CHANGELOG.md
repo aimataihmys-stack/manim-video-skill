@@ -47,7 +47,7 @@
 - **`scripts/setup.sh`** 가 실행기를 통해 실제로 `import manim`을 확인하고 버전을 표시·경고합니다. `dvisvgm`과 `xetexko.sty` 점검 추가.
 - **`tests/verify_skill.py`.** 인자 없이 실행하면 v2.0처럼 정적 검사만 합니다(수 초, Manim 불필요). `--snippets`는 키트 시험과 문서 예제 실행을 더하고, `--render`는 예제 장면 3개 렌더까지 합니다. 레퍼런스 파일 수 16 고정을 없애고 `SKILL.md` 목록과 실제 파일의 일치를 검사합니다. 금지 패턴 검사는 코드 블록에서 줄을 건너뛰지 않으며(주석만 제거), `SKILL.md`·`references/` 본문에서는 인라인 코드에 한해 "잘못된 예"라고 명시한 문장·표 칸만 허용합니다. LaTeX 문자열 검사는 키워드 인자(`tex_to_color_map`, `substrings_to_isolate`, `key_map`), f-string, `set_color_by_tex` 계열 호출도 봅니다.
 - 지원 범위 표기를 "v0.20–v0.22+"에서 **v0.20.1–v0.22 (v0.22.1 검증)** 로 바꿨습니다. 0.20.0은 `{{`·`}}`를 지나치게 나누는 문제(issue #4601)가 있어 뺐습니다. 문서 예제를 다른 버전에서 돌린 결과: 0.20.1·0.21.0은 Pillow 13과 함께 쓸 때 이미지 관련 예제 2개(`ImageMobject`, `ZoomedScene`)만 실패하고, 0.20.0은 거기에 2개가 더 실패합니다.
-- `mathtex_parts`, `assert_mathtex_parts`, `tex_match_report`는 `MathTex`/`Tex`가 아닌 객체(`Text`, `SingleStringMathTex`, 조각 하나만 떼어 낸 것)가 섞이면 `MathTexSplitError`를 냅니다. `TransformMatchingTex`가 같은 입력에서 `AssertionError`로 실패하는 것과 판정이 같습니다.
+- `mathtex_parts`, `assert_mathtex_parts`, `tex_match_report`는 `MathTex`/`Tex`가 아닌 객체(`Text`, `SingleStringMathTex`, 조각 하나만 떼어 낸 것)가 섞이면 `MathTexSplitError`를 냅니다. `TransformMatchingTex`가 같은 입력에서 실패하는 것(0.21·0.22는 `AssertionError`, 0.20.1은 일부 `AttributeError`)과 판정이 같습니다.
 - `tex_doctor`: 폴더를 주면 그 아래 `Tex/` 폴더들(깊이 4까지, 숨김 폴더와 `node_modules` 제외)에서 가장 최근 로그를 고릅니다. `Tex(...)` 안의 isolate 절단, 줄바꿈 `\\` 바로 뒤의 `%` 주석, XeLaTeX의 `Text line contains an invalid character`를 알아봅니다.
 
 ### 하위 호환

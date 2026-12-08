@@ -123,7 +123,7 @@ self.play(FadeOut(Group(*self.mobjects)))
 - **`eq[i]` / `index_labels(eq)` see one part**: the formula is a single string (or only uses `substrings_to_isolate`). Split it, or label glyphs with `index_labels(eq[0])`.
 - **`substrings_to_isolate` breaks LaTeX**: Never isolate a short substring that collides with LaTeX command names (e.g., `"g"` inside `\right`, `"a"` inside `\frac`). Split with separate arguments or `{{...}}` instead.
 - **Hangul vanished under kotex**: bare Hangul in math mode is dropped without error — wrap it in `\text{...}` or use `ko_mathtex(...)` (see section 1).
-- **`tex_match_report` / `mathtex_parts` raise `MathTexSplitError`**: the group contains something `TransformMatchingTex` cannot match either — a `Text`, a `SingleStringMathTex`, or a single part sliced out of a `MathTex` (Manim itself fails there with a bare `AssertionError`). Pass whole `MathTex` / `Tex` mobjects, or use `TransformMatchingShapes`.
+- **`tex_match_report` / `mathtex_parts` raise `MathTexSplitError`**: the group contains something `TransformMatchingTex` cannot match either — a `Text`, a `SingleStringMathTex`, or a single part sliced out of a `MathTex` (Manim itself fails there with a bare `AssertionError`; v0.20.1 raises `AttributeError` for the last two). Pass whole `MathTex` / `Tex` mobjects, or use `TransformMatchingShapes`.
 - **`manim.cfg` settings ignored**: Move keys from invalid `[renderer]`/`[tex]` sections into `[CLI]`.
 - **Updater fights animation**: Wrap manual animation in `mob.suspend_updating()` / `mob.resume_updating()`.
 - **Duplicate animation error**: Chain in one call: `self.play(c.animate.shift(RIGHT).set_color(RED))`.

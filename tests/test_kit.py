@@ -639,13 +639,14 @@ class MathHelperTests(unittest.TestCase):
         self.assertIn("never closed", kit.lint_double_braces(r"{{a} + b")[0])
 
     def test_non_part_mobjects_are_rejected_like_transform_matching_tex_rejects_them(self):
-        # Review #6: these inputs make TransformMatchingTex raise AssertionError; the kit used to
-        # return glyph placeholders (['', '', '']) or silently drop the Text.
+        # Review #6: these inputs make TransformMatchingTex fail (AssertionError on Manim 0.21 / 0.22;
+        # 0.20.1 raises AttributeError for the glyph case); the kit used to return glyph placeholders
+        # (['', '', '']) or silently drop the Text.
         single_a, single_b = SingleStringMathTex("a + b"), SingleStringMathTex("b + a")
         mixed = Group(MathTex("a", "+", "b"), Text("hi", font=kit.pick_mono_font()))
         target = MathTex("a", "+", "b")
         for source, destination in ((single_a, single_b), (mixed, target)):
-            with self.assertRaises(AssertionError):
+            with self.assertRaises((AssertionError, AttributeError)):
                 TransformMatchingTex(source, destination)
             with self.assertRaises(kit.MathTexSplitError):
                 kit.tex_match_report(source, destination)

@@ -770,7 +770,8 @@ def _tex_parts(mobject: Mobject) -> list[Mobject]:
 
     Group / VGroup wrappers are looked through; everything else must be a MathTex / Tex whose
     submobjects are ``MathTexPart``s. A ``Text``, a ``SingleStringMathTex`` (glyphs, no parts) or a
-    slice of parts makes ``TransformMatchingTex`` fail with a bare ``AssertionError``; here it is a
+    slice of parts makes ``TransformMatchingTex`` fail with a bare ``AssertionError`` (an
+    ``AttributeError`` on Manim 0.20.1); here it is a
     ``MathTexSplitError`` that says why.
     """
     if isinstance(mobject, (Group, VGroup)):
@@ -779,14 +780,14 @@ def _tex_parts(mobject: Mobject) -> list[Mobject]:
     if not hasattr(mobject, "tex_string"):
         raise MathTexSplitError(
             f"{kind} is not a MathTex / Tex mobject, so it has no TeX parts "
-            "(TransformMatchingTex raises AssertionError for it; use TransformMatchingShapes or keep it out of the group)."
+            "(TransformMatchingTex fails on it too; use TransformMatchingShapes or keep it out of the group)."
         )
     parts = list(mobject.submobjects)
     if MathTexPart is not None and any(not isinstance(part, MathTexPart) for part in parts):
         raise MathTexSplitError(
             f"{kind}({getattr(mobject, 'tex_string', '')!r}) has glyphs but no TeX parts "
             "(a SingleStringMathTex, or a single part taken out of a MathTex). TransformMatchingTex needs whole "
-            "MathTex / Tex mobjects and raises AssertionError here."
+            "MathTex / Tex mobjects and fails on this input too."
         )
     return parts
 
