@@ -124,5 +124,20 @@
     "rules": [
       "unicode-under-pdflatex"
     ]
+  },
+  "isolate_cut_frac_in_tex": {
+    "rules": [
+      "isolation-cut-command"
+    ]
+  },
+  "percent_after_linebreak": {
+    "rules": [],
+    "tex": true
+  },
+  "nonraw_beta_xelatex": {
+    "rules": [
+      "nonraw-string"
+    ],
+    "tex": true
   }
 }

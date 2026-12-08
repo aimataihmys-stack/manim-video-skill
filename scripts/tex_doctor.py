@@ -11,17 +11,24 @@ Usage:
     python3 scripts/tex_doctor.py media/Tex/ab12.log  # a specific log
     python3 scripts/tex_doctor.py path/to/media_dir   # newest log under that folder
     python3 scripts/tex_doctor.py --json [path]
+    python3 scripts/tex_doctor.py --wrap -- manim -ql scene.py Scene   # run, then explain a LaTeX failure
 
 Exit code: 0 when a log was analysed, 2 when no log could be found.
+With --wrap the exit status is always the wrapped command's own (scripts/run_manim.sh uses this mode).
 Needs only the Python standard library (3.9+); it does not import manim.
 """
 
 from __future__ import annotations
 
 import argparse
+import configparser
 import json
+import os
 import re
+import signal
+import subprocess
 import sys
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
@@ -140,7 +147,9 @@ def source_notes(tex_source: Optional[str]) -> Tuple[List[str], bool]:
             + "; ".join(found)
             + ". The string was not raw — write MathTex(r\"...\") / Tex(r\"...\")."
         )
-    if re.search(r"(?<!\\)%", body):
+    # A '%' is escaped only by an odd number of backslashes: in "\\\\%" the two backslashes are a
+    # line break and the '%' after them still starts a comment.
+    if re.search(r"(?<!\\)(?:\\\\)*%", body):
         notes.append(
             "An unescaped '%' starts a TeX comment and swallows the rest of the line, including Manim's "
             "closing group marker — write '\\%'. (This also shows up as \"does not support converting "
@@ -224,13 +233,20 @@ def rule_undefined_cs(err: RawError, engine: str, has_escapes: bool) -> Optional
     name = ""
     cut = False
     for idx, line in enumerate(err.context):
-        if re.match(r"^l\.\d+", line):
+        # TeX breaks the context at the error position: the first half ends with the offending
+        # control sequence. Inside align* that half is an "<argument> ..." line; in plain text
+        # mode (Tex(...)) it is the "l.N ..." source line itself, so that line is inspected too.
+        is_source_line = bool(re.match(r"^l\.\d+", line))
+        if is_source_line and name:
             break
-        m = re.search(r"(\\[A-Za-z@]+)\s*$", line)
+        text = re.sub(r"^l\.\d+ ?", "", line) if is_source_line else line
+        m = re.search(r"(\\[A-Za-z@]+)\s*$", text)
         if m:
             name = m.group(1)
             nxt = err.context[idx + 1].lstrip() if idx + 1 < len(err.context) else ""
             cut = bool(re.match(r"\\special\s*\{dvisvgm:raw <g", nxt))
+        if is_source_line:
+            break
     if cut:
         return (
             "isolation-cut-command",
@@ -378,6 +394,18 @@ def rule_hash(err: RawError, engine: str, has_escapes: bool) -> Optional[Tuple[s
     )
 
 
+def rule_invalid_character(err: RawError, engine: str, has_escapes: bool) -> Optional[Tuple[str, str, str]]:
+    # XeTeX's wording for a control character in the input (pdfTeX says "Unicode character ^^H").
+    if "invalid character" not in err.message or not has_escapes:
+        return None
+    return (
+        "nonraw-string",
+        "The TeX source contains a control character produced by a Python escape (\\b, \\f, \\a, \\v ...): "
+        "the string is not raw, so e.g. \"\\beta\" became a backspace plus 'eta'.",
+        'Use raw strings for every LaTeX string: MathTex(r"\\beta").',
+    )
+
+
 def rule_microtype(err: RawError, engine: str, has_escapes: bool) -> Optional[Tuple[str, str, str]]:
     if "microtype Error" not in err.message:
         return None
@@ -404,6 +432,7 @@ RULES: List[Rule] = [
     rule_paragraph,
     rule_braces,
     rule_hash,
+    rule_invalid_character,
     rule_microtype,
 ]
 
@@ -454,19 +483,37 @@ def diagnose(log_text: str, tex_source: Optional[str] = None, log_path: Optional
 # ---------------------------------------------------------------------------
 
 
+SKIPPED_SEARCH_DIRS = {"node_modules", "site-packages", "venv", "__pycache__"}
+MAX_TEX_DIR_DEPTH = 4  # a Tex/ folder at most this many levels below the search root
+
+
+def tex_log_candidates(root: Path) -> List[Path]:
+    """Every *.log inside a ``Tex`` folder under ``root`` — only Manim's TeX cache folders, so
+    unrelated logs are never picked up. Hidden folders, dependency folders, and anything nested
+    deeper than ``MAX_TEX_DIR_DEPTH`` are not searched."""
+    if root.name == "Tex":
+        return [p for p in root.glob("*.log") if p.name not in IGNORED_LOG_NAMES]
+    found: List[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        depth = len(Path(dirpath).relative_to(root).parts)
+        if Path(dirpath).name == "Tex" and depth > 0:
+            found.extend(Path(dirpath) / f for f in filenames if f.endswith(".log") and f not in IGNORED_LOG_NAMES)
+            dirnames[:] = []
+            continue
+        if depth >= MAX_TEX_DIR_DEPTH:
+            dirnames[:] = []
+            continue
+        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in SKIPPED_SEARCH_DIRS]
+    return found
+
+
 def find_latest_log(root: Path) -> Optional[Path]:
-    """Newest Manim TeX log under ``root`` (a media dir, a Tex dir, or a project dir)."""
+    """Newest Manim TeX log under ``root`` (a log file, a Tex dir, a media dir, or a project dir)."""
     if root.is_file():
         return root
     if not root.is_dir():
         return None
-    # Only look inside Manim's Tex cache folders, so unrelated *.log files are never picked up.
-    patterns = ("*.log",) if root.name == "Tex" else ("Tex/*.log", "media/Tex/*.log", "**/Tex/*.log")
-    candidates: List[Path] = []
-    for pattern in patterns:
-        candidates.extend(p for p in root.glob(pattern) if p.name not in IGNORED_LOG_NAMES)
-        if candidates:
-            break
+    candidates = tex_log_candidates(root)
     if not candidates:
         return None
     return max(candidates, key=lambda p: p.stat().st_mtime)
@@ -504,7 +551,113 @@ def format_report(d: Diagnosis) -> str:
     return "\n".join(out)
 
 
+# ---------------------------------------------------------------------------
+# --wrap: run a command (the manim CLI) and explain a LaTeX failure afterwards
+# ---------------------------------------------------------------------------
+
+
+def media_dir_for(command: List[str], cwd: Path) -> Path:
+    """Where the wrapped manim run keeps its media: --media_dir, else ./manim.cfg [CLI], else ./media."""
+    for idx, arg in enumerate(command):
+        if arg == "--media_dir" and idx + 1 < len(command):
+            return (cwd / command[idx + 1]).resolve()
+        if arg.startswith("--media_dir="):
+            return (cwd / arg.split("=", 1)[1]).resolve()
+    cfg_file = cwd / "manim.cfg"
+    if cfg_file.is_file():
+        parser = configparser.ConfigParser(interpolation=None)
+        try:
+            parser.read(cfg_file, encoding="utf-8")
+            value = parser.get("CLI", "media_dir", fallback="")
+        except configparser.Error:
+            value = ""
+        if value.strip():
+            return (cwd / value.strip()).resolve()
+    return (cwd / "media").resolve()
+
+
+def fresh_tex_logs(media_dir: Path, since: float) -> List[Path]:
+    """LaTeX logs written during the run (Manim deletes the log of a successful compile)."""
+    tex_dir = media_dir / "Tex"
+    if not tex_dir.is_dir():
+        return []
+    logs = [p for p in tex_dir.glob("*.log") if p.name not in IGNORED_LOG_NAMES and p.stat().st_mtime >= since]
+    return sorted(logs, key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def _terminal_delivers_sigint() -> bool:
+    """True when Ctrl-C reaches the child directly (it shares our foreground process group)."""
+    try:
+        return os.isatty(0) and os.tcgetpgrp(0) == os.getpgrp()
+    except (AttributeError, OSError):
+        return False
+
+
+def run_and_diagnose(command: List[str]) -> int:
+    """Run ``command`` with inherited stdio, forward termination signals to it, and after a
+    non-zero exit print the diagnosis of any LaTeX log the run left behind (to stderr).
+
+    Returns the command's exit status. If the command was killed by a signal, this process
+    ends by the same signal so the caller sees exactly what it would have seen without us.
+    """
+    started = time.time() - 2.0  # filesystem timestamps can be coarse
+    cwd = Path.cwd()
+    try:
+        proc = subprocess.Popen(command)
+    except OSError as exc:
+        print(f"tex_doctor --wrap: cannot run {command[0]!r}: {exc}", file=sys.stderr)
+        return 127
+
+    def forward(signum, _frame):
+        if signum == signal.SIGINT and _terminal_delivers_sigint():
+            return  # the terminal already sent Ctrl-C to the child; a second SIGINT would cut its cleanup short
+        try:
+            proc.send_signal(signum)
+        except (ProcessLookupError, OSError):
+            pass
+
+    forwarded = [sig for sig in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGHUP", None)) if sig is not None]
+    previous = {sig: signal.signal(sig, forward) for sig in forwarded}
+    try:
+        returncode = proc.wait()
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+    if returncode < 0:  # killed by a signal: die the same way
+        try:
+            signal.signal(-returncode, signal.SIG_DFL)
+            os.kill(os.getpid(), -returncode)
+        except (OSError, ValueError):
+            pass
+        return 128 - returncode
+    if returncode == 0:
+        return 0
+
+    logs = fresh_tex_logs(media_dir_for(command, cwd), started)
+    if logs:
+        diagnosis = diagnose_path(logs[0])
+        if diagnosis is not None:
+            print("", file=sys.stderr)
+            print("── tex_doctor: this run left a LaTeX log behind ──", file=sys.stderr)
+            print(format_report(diagnosis), file=sys.stderr)
+            if len(logs) > 1:
+                print(f"({len(logs) - 1} more LaTeX log(s) from this run in {logs[0].parent})", file=sys.stderr)
+            print("(set MANIM_TEX_DOCTOR=0 to turn this summary off)", file=sys.stderr)
+    return returncode
+
+
 def main(argv: Optional[List[str]] = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "--wrap":
+        command = argv[1:]
+        if command and command[0] == "--":
+            command = command[1:]
+        if not command:
+            print("tex_doctor --wrap: no command given (usage: --wrap -- <command> [args...])", file=sys.stderr)
+            return 2
+        return run_and_diagnose(command)
+
     parser = argparse.ArgumentParser(description="Explain a failed Manim LaTeX compile from its log.")
     parser.add_argument("path", nargs="?", default=".", help="log file, media dir, or project dir (default: .)")
     parser.add_argument("--json", action="store_true", help="print machine-readable JSON")

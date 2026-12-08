@@ -9,6 +9,28 @@ RUN_MANIM="$SCRIPT_DIR/run_manim.sh"
 # Same PATH additions as run_manim.sh (TeX Live / Homebrew are often missing in non-interactive shells).
 export PATH="/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 
+classify_manim_version() {
+  # Same policy as manim_kit.manim_version_status (tests/test_kit.py keeps the two in step):
+  # supported 0.20.1 .. 0.22.x, verified on 0.22.1.
+  local v="$1" major minor patch suffix
+  if [[ "$v" =~ ^([0-9]+)\.([0-9]+)(\.([0-9]+))?(.*)$ ]]; then
+    major="${BASH_REMATCH[1]}"; minor="${BASH_REMATCH[2]}"; patch="${BASH_REMATCH[4]:-0}"; suffix="${BASH_REMATCH[5]}"
+  else
+    echo "unknown"; return 0
+  fi
+  if [[ "$suffix" =~ (a|b|rc|dev)[0-9]* ]]; then echo "prerelease"; return 0; fi
+  if [ "$major" -eq 0 ] && { [ "$minor" -lt 20 ] || { [ "$minor" -eq 20 ] && [ "$patch" -lt 1 ]; }; }; then
+    echo "too_old"; return 0
+  fi
+  if [ "$major" -gt 0 ] || [ "$minor" -gt 22 ]; then echo "newer"; return 0; fi
+  echo "ok"
+}
+
+if [ "${1:-}" = "--classify-version" ]; then  # internal: used by the tests
+  classify_manim_version "${2:-}"
+  exit 0
+fi
+
 G="\033[0;32m"
 Y="\033[0;33m"
 R="\033[0;31m"
@@ -50,6 +72,20 @@ if which_out="$(bash "$RUN_MANIM" --which 2>&1)"; then
       ok "Manim CE $mver via local interpreter ($runner_py)"
     fi
     manim_ready=1
+    case "$(classify_manim_version "${mver%% *}")" in
+      too_old)
+        warn "Manim ${mver%% *} is older than 0.20.1: MathTex splitting, set_color_by_tex and substrings_to_isolate behave differently (references/equations.md, Version Notes). Use MANIM_VERSION=0.22.1."
+        ;;
+      prerelease)
+        warn "Manim ${mver%% *} is a pre-release; this skill is verified on 0.22.1. Pin a stable release: MANIM_VERSION=0.22.1."
+        ;;
+      newer)
+        warn "Manim ${mver%% *} is newer than the verified 0.22.1; run: python3 tests/verify_skill.py --snippets"
+        ;;
+      unknown)
+        warn "Could not read the Manim version from '$mver'."
+        ;;
+    esac
   else
     fail "Launcher resolved runner '$runner' but 'import manim' failed (offline uvx cache miss, or a broken install). Run: bash scripts/run_manim.sh --python-exec -c 'import manim'"
     errors=$((errors + 1))
@@ -75,8 +111,10 @@ else
 fi
 
 if command -v xelatex &>/dev/null; then
-  if command -v kpsewhich &>/dev/null && kpsewhich kotex.sty &>/dev/null; then
-    ok "Korean LaTeX ready: xelatex + kotex.sty (enable with use_korean_tex() from manim_kit)"
+  if command -v kpsewhich &>/dev/null && kpsewhich kotex.sty &>/dev/null && kpsewhich xetexko.sty &>/dev/null; then
+    ok "Korean LaTeX ready: xelatex + kotex.sty + xetexko.sty (enable with use_korean_tex() from manim_kit)"
+  elif command -v kpsewhich &>/dev/null && kpsewhich kotex.sty &>/dev/null; then
+    warn "xelatex and kotex.sty found, but the XeTeX backend xetexko.sty is missing (tlmgr install xetexko). Pango Text + MathTex hybrid still works."
   else
     warn "xelatex found, but kotex.sty missing (tlmgr install collection-langkorean xetexko). Pango Text + MathTex hybrid still works."
   fi

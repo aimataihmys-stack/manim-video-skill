@@ -1,0 +1,5 @@
+This is XeTeX, Version 3.141592653-2.6-0.999998 (TeX Live 2026) (preloaded format=xelatex 2026.5.5)  9 DEC 2026 00:39
+
+! Text line contains an invalid character.
+l.7 \special{dvisvgm:raw <g id='unique000'>}^^H
+                                               eta\special{dvisvgm:raw </g>}
