@@ -1,11 +1,34 @@
-"""Reusable Korean & Math-Education helper kit for Manim CE v0.20–v0.22+.
+"""Reusable Korean & math-education helper kit for Manim CE v0.20.1–v0.22 (verified on v0.22.1).
 
-Provides:
-- Curated dark, light, and colorblind-safe palettes
-- Runtime Korean & monospace font auto-detection via manimpango
-- Optional XeLaTeX + kotex TexTemplate helper
-- Battle-tested classroom UI mobjects (caption_card, info_card, label_box, korean_bullet_list)
-- Coordinate-geometry helpers (make_math_plane, clip_x_for_card, right_angle_marker, slope_triangle)
+Importing the kit
+-----------------
+The kit is one self-contained file. Pick ONE of these and use the same import everywhere:
+
+1. Launch through ``scripts/run_manim.sh`` — it puts ``<skill>/lib`` on ``PYTHONPATH``::
+
+       from manim_kit import korean_text, caption_card, use_korean_tex
+
+2. Copy the file next to your scene script (self-contained project)::
+
+       cp "$SKILL_DIR/lib/manim_kit.py" ./manim_kit.py
+
+3. Add the folder yourself when running plain ``manim``::
+
+       import sys; sys.path.insert(0, "/path/to/manim-video/lib")
+
+The pre-2.1 spelling ``lib.manim_kit`` (skill root on ``sys.path``) still imports for older
+scripts, but ``lib`` is a common package name and may collide with a project's own ``lib``.
+
+Provides
+--------
+- Palettes (dark, classic, light, colorblind-safe) and a process-wide default palette
+- Cached Korean / monospace Pango font detection
+- XeLaTeX + kotex template whose Hangul font follows the Pango font (``use_korean_tex``)
+- MathTex helpers that respect the v0.20.1+ splitting rules (``split_mathtex``,
+  ``color_mathtex``, ``tex_match_report``, ``lint_double_braces``)
+- Classroom UI mobjects (``caption_card``, ``info_card``, ``label_box``, ``korean_bullet_list``)
+- Coordinate-geometry helpers (``make_math_plane``, ``clip_x_for_card``,
+  ``right_angle_marker``, ``slope_triangle``, ``point_with_label``)
 """
 
 from __future__ import annotations
@@ -13,11 +36,11 @@ from __future__ import annotations
 import shutil
 import subprocess
 from dataclasses import dataclass
-from typing import Iterable, Sequence
+from functools import lru_cache
+from typing import Iterable, Mapping, Sequence
 
 import numpy as np
 from manim import (
-    BLACK,
     BOLD,
     DOWN,
     LEFT,
@@ -28,6 +51,8 @@ from manim import (
     FadeOut,
     Group,
     Line,
+    ManimColor,
+    MathTex,
     Mobject,
     NumberPlane,
     Polygon,
@@ -38,6 +63,7 @@ from manim import (
     VGroup,
     VMobject,
     config,
+    logger,
 )
 
 try:
@@ -45,9 +71,81 @@ try:
 except Exception:  # pragma: no cover
     manimpango = None
 
+__version__ = "2.1.0"
+
+__all__ = [
+    "Palette",
+    "DEEP_NAVY",
+    "CLASSIC_3B1B",
+    "BRIGHT_WHITEBOARD",
+    "OKABE_ITO",
+    "get_default_palette",
+    "set_default_palette",
+    "KOREAN_FONT_CANDIDATES",
+    "MONO_FONT_CANDIDATES",
+    "installed_fonts",
+    "refresh_font_cache",
+    "pick_font",
+    "pick_korean_font",
+    "pick_mono_font",
+    "KoreanTexUnavailable",
+    "TEX_PANGO_SIZE_RATIO",
+    "korean_tex_status",
+    "has_xelatex_kotex",
+    "korean_tex_template",
+    "use_korean_tex",
+    "MathTexSplitError",
+    "TexMatchReport",
+    "lint_double_braces",
+    "mathtex_parts",
+    "assert_mathtex_parts",
+    "split_mathtex",
+    "color_mathtex",
+    "tex_match_report",
+    "clamp_to_width",
+    "korean_text",
+    "caption_card",
+    "label_box",
+    "info_card",
+    "korean_bullet_list",
+    "make_math_plane",
+    "clip_x_for_card",
+    "right_angle_marker",
+    "point_with_label",
+    "slope_triangle",
+    "safe_fadeout",
+]
+
+
+# ---------------------------------------------------------------------------
+# Palettes
+# ---------------------------------------------------------------------------
+
+
+def _luminance(color: str) -> float:
+    """Relative luminance (0 = black, 1 = white) of any Manim-parsable color."""
+    r, g, b = (float(c) for c in ManimColor(color).to_rgb())
+
+    def lin(c: float) -> float:
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
+def _contrast(a: str, b: str) -> float:
+    la, lb = _luminance(a), _luminance(b)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
 
 @dataclass(frozen=True)
 class Palette:
+    """Semantic color roles shared by every helper in this kit.
+
+    ``caption_text`` is the text color on top of ``caption_bg``. Leave it ``None`` in a
+    custom palette to pick whichever of ``text`` / ``bg`` contrasts more with ``caption_bg``.
+    """
+
     bg: str
     grid: str
     axis: str
@@ -63,6 +161,14 @@ class Palette:
     highlight: str
     purple: str
     caption_bg: str
+    caption_text: str | None = None
+
+    @property
+    def caption_fg(self) -> str:
+        """Readable text color for the caption bar."""
+        if self.caption_text:
+            return self.caption_text
+        return max((self.text, self.bg), key=lambda c: _contrast(c, self.caption_bg))
 
 
 DEEP_NAVY = Palette(
@@ -81,6 +187,7 @@ DEEP_NAVY = Palette(
     highlight="#FF6B9A",
     purple="#B388FF",
     caption_bg="#000000",
+    caption_text="#F4F7FB",
 )
 
 CLASSIC_3B1B = Palette(
@@ -99,6 +206,7 @@ CLASSIC_3B1B = Palette(
     highlight="#FC6255",
     purple="#C084FC",
     caption_bg="#000000",
+    caption_text="#FFFFFF",
 )
 
 BRIGHT_WHITEBOARD = Palette(
@@ -117,6 +225,7 @@ BRIGHT_WHITEBOARD = Palette(
     highlight="#BE123C",
     purple="#6D28D9",
     caption_bg="#0F172A",
+    caption_text="#F8FAFC",
 )
 
 OKABE_ITO = Palette(
@@ -135,7 +244,38 @@ OKABE_ITO = Palette(
     highlight="#D55E00",
     purple="#CC79A7",
     caption_bg="#000000",
+    caption_text="#F8FAFC",
 )
+
+_default_palette: Palette = DEEP_NAVY
+
+
+def get_default_palette() -> Palette:
+    """Palette used by helpers when no ``palette=`` (or explicit color) is passed."""
+    return _default_palette
+
+
+def set_default_palette(palette: Palette) -> Palette:
+    """Set the palette every helper falls back to; returns the previous one.
+
+    Call once at the top of a scene file (e.g. ``set_default_palette(BRIGHT_WHITEBOARD)``)
+    instead of threading ``palette=`` through every helper call.
+    """
+    global _default_palette
+    if not isinstance(palette, Palette):
+        raise TypeError(f"set_default_palette() expects a Palette, got {type(palette).__name__}")
+    previous = _default_palette
+    _default_palette = palette
+    return previous
+
+
+def _pal(palette: Palette | None) -> Palette:
+    return _default_palette if palette is None else palette
+
+
+# ---------------------------------------------------------------------------
+# Fonts (Pango)
+# ---------------------------------------------------------------------------
 
 KOREAN_FONT_CANDIDATES: tuple[str, ...] = (
     "Pretendard",
@@ -158,17 +298,28 @@ MONO_FONT_CANDIDATES: tuple[str, ...] = (
 )
 
 
-def _installed_fonts() -> set[str]:
+@lru_cache(maxsize=1)
+def installed_fonts() -> frozenset[str]:
+    """Font families Pango can see. Read once per process; see ``refresh_font_cache()``."""
     if manimpango is None:
-        return set()
+        return frozenset()
     try:
-        return set(manimpango.list_fonts())
+        return frozenset(manimpango.list_fonts())
     except Exception:
-        return set()
+        return frozenset()
+
+
+# Backward-compatible private alias (pre-2.1 name).
+_installed_fonts = installed_fonts
+
+
+def refresh_font_cache() -> None:
+    """Forget the cached font list (call after installing or registering a font mid-process)."""
+    installed_fonts.cache_clear()
 
 
 def pick_font(candidates: Sequence[str], fallback: str = "") -> str:
-    installed = _installed_fonts()
+    installed = installed_fonts()
     for name in candidates:
         if name in installed:
             return name
@@ -183,18 +334,318 @@ def pick_mono_font(fallback: str = "Menlo") -> str:
     return pick_font(MONO_FONT_CANDIDATES, fallback=fallback)
 
 
+# ---------------------------------------------------------------------------
+# Korean LaTeX (XeLaTeX + kotex)
+# ---------------------------------------------------------------------------
+
+# Measured on Manim CE 0.22.1 (macOS, Pretendard / Apple SD Gothic Neo / AppleGothic):
+# Pango ``Text(s, font=F, font_size=N)`` is this many times larger than kotex
+# ``Tex(s, font_size=N)`` set in the same font F. Multiply the Tex font_size by it
+# when Hangul from both pipelines must look the same size on screen.
+TEX_PANGO_SIZE_RATIO = 1.338
+
+_TEX_FONT_NAME_FORBIDDEN = set("{}\\%#$&^_~")
+
+
+class KoreanTexUnavailable(RuntimeError):
+    """Raised when XeLaTeX + kotex is required but not installed."""
+
+
+@lru_cache(maxsize=1)
+def korean_tex_status() -> tuple[bool, str]:
+    """Return ``(available, detail)`` for the XeLaTeX + kotex toolchain.
+
+    ``detail`` is the kotex.sty path when available, otherwise what is missing.
+    Cached per process; call ``korean_tex_status.cache_clear()`` after installing TeX packages.
+    """
+    if shutil.which("xelatex") is None:
+        return False, "xelatex is not on PATH"
+    kpsewhich = shutil.which("kpsewhich")
+    if kpsewhich is None:
+        return False, "kpsewhich is not on PATH, so kotex.sty cannot be located"
+    try:
+        proc = subprocess.run([kpsewhich, "kotex.sty"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"kpsewhich failed: {exc}"
+    path = proc.stdout.strip()
+    if proc.returncode != 0 or not path:
+        return False, "kotex.sty is not installed in this TeX distribution"
+    return True, path
+
+
 def has_xelatex_kotex() -> bool:
-    if shutil.which("xelatex") is None or shutil.which("kpsewhich") is None:
-        return False
-    proc = subprocess.run(["kpsewhich", "kotex.sty"], capture_output=True, text=True)
-    return proc.returncode == 0
+    return korean_tex_status()[0]
 
 
-def korean_tex_template() -> TexTemplate:
-    """Return a Manim CE TexTemplate configured for Korean via XeLaTeX + kotex."""
+def korean_tex_template(font: str | bool | None = None, *, preamble: Sequence[str] = ()) -> TexTemplate:
+    r"""Return a ``TexTemplate`` for Korean via XeLaTeX + kotex.
+
+    font
+        ``None`` (default): Hangul uses the same family ``pick_korean_font()`` gives Pango
+        ``Text``, so ``Tex`` and ``Text`` match. A string: that family. ``False``: kotex's
+        own default fonts (UnBatang serif / UnDotum sans).
+        The font line is wrapped in ``\IfFontExistsTF`` — a family XeTeX cannot find falls
+        back to the kotex default instead of failing the compile.
+    preamble
+        Extra preamble lines appended after the kotex setup.
+
+    This only builds the template. Use ``use_korean_tex()`` to check the toolchain and
+    install it into ``config.tex_template`` in one step.
+    """
     tpl = TexTemplate(tex_compiler="xelatex", output_format=".xdv")
     tpl.add_to_preamble(r"\usepackage{kotex}")
+
+    if font is None or font is True:
+        hangul_font = pick_font(KOREAN_FONT_CANDIDATES, fallback="")
+    elif font is False:
+        hangul_font = ""
+    else:
+        hangul_font = str(font).strip()
+        bad = sorted(set(hangul_font) & _TEX_FONT_NAME_FORBIDDEN)
+        if bad:
+            raise ValueError(f"Font name {hangul_font!r} contains characters TeX cannot take in a font name: {bad}")
+
+    if hangul_font:
+        tpl.add_to_preamble(
+            r"\IfFontExistsTF{%(f)s}{\setmainhangulfont{%(f)s}\setsanshangulfont{%(f)s}}{}" % {"f": hangul_font}
+        )
+    for line in preamble:
+        tpl.add_to_preamble(line)
     return tpl
+
+
+def use_korean_tex(font: str | bool | None = None, *, required: bool = True) -> bool:
+    """Switch ``config.tex_template`` to XeLaTeX + kotex if the toolchain exists.
+
+    Returns ``True`` when Korean LaTeX is now active. When xelatex or kotex is missing:
+    ``required=True`` raises ``KoreanTexUnavailable`` with install steps and the Pango
+    alternative; ``required=False`` logs a warning, leaves the template untouched, and
+    returns ``False`` so the scene can branch to ``Text``::
+
+        if use_korean_tex(required=False):
+            label = Tex(r"기울기 $m$")
+        else:
+            label = VGroup(korean_text("기울기"), MathTex("m")).arrange(RIGHT, buff=0.2)
+    """
+    available, detail = korean_tex_status()
+    if not available:
+        message = (
+            f"Korean LaTeX is unavailable: {detail}. "
+            "Install XeLaTeX + kotex (TeX Live: `tlmgr install collection-langkorean xetexko`), "
+            "or keep Korean out of LaTeX: use Pango `Text` / `korean_text(...)` for prose and "
+            "combine it with `MathTex` in a `VGroup` (brace.put_at_tip(Text(...)), "
+            "korean_bullet_list(...), axes.get_x_axis_label(Text(...)))."
+        )
+        if required:
+            raise KoreanTexUnavailable(message)
+        logger.warning(message)
+        return False
+    config.tex_template = korean_tex_template(font)
+    return True
+
+
+# ---------------------------------------------------------------------------
+# MathTex helpers (Manim CE >= 0.20.1 splitting rules)
+# ---------------------------------------------------------------------------
+
+
+class MathTexSplitError(ValueError):
+    """A MathTex was not split or matched the way the caller intended."""
+
+
+def lint_double_braces(tex: str) -> list[str]:
+    r"""Report ``{{`` that will NOT open a Manim group, plus groups left unclosed.
+
+    Manim CE >= 0.20.1 opens a ``{{ ... }}`` group only when ``{{`` is at the very start of
+    the string or directly after whitespace. ``\frac{{{b}}}{a}``, ``({{C}}`` and
+    ``{{m}}{{c^2}}`` therefore stay unsplit without any error. Returns one message per
+    problem; an empty list means every ``{{`` opens a group.
+    """
+    problems: list[str] = []
+    i, n = 0, len(tex)
+    inside = False
+    depth = 0
+    while i < n:
+        ch = tex[i]
+        if ch == "\\" and i + 1 < n and tex[i + 1] in "\\{}":
+            i += 2
+            continue
+        if not inside:
+            if tex.startswith("{{", i):
+                if i == 0 or tex[i - 1].isspace():
+                    inside = True
+                    depth = 0
+                    i += 2
+                    continue
+                problems.append(
+                    f"'{{{{' at index {i} follows {tex[i - 1]!r}, so it does not open a group "
+                    "(put a space before it, or pass the pieces as separate MathTex arguments)"
+                )
+                while i < n and tex[i] == "{":
+                    i += 1
+                continue
+            i += 1
+        else:
+            if ch == "{":
+                depth += 1
+                i += 1
+            elif ch == "}" and depth == 0 and tex.startswith("}}", i):
+                inside = False
+                i += 2
+            elif ch == "}":
+                depth -= 1
+                i += 1
+            else:
+                i += 1
+    if inside:
+        problems.append("a '{{' group is never closed with '}}'")
+    return problems
+
+
+def _tex_parts(mobject: Mobject) -> list[Mobject]:
+    """Top-level TeX parts, looking through Group/VGroup wrappers like TransformMatchingTex does."""
+    if hasattr(mobject, "tex_string"):
+        return list(mobject.submobjects)
+    return [part for sub in mobject.submobjects for part in _tex_parts(sub)]
+
+
+def mathtex_parts(mobject: Mobject) -> list[str]:
+    """``tex_string`` of every top-level part — exactly the keys ``TransformMatchingTex`` matches on."""
+    return [getattr(part, "tex_string", "") for part in _tex_parts(mobject)]
+
+
+def assert_mathtex_parts(mobject: Mobject, expected: Sequence[str]) -> Mobject:
+    """Raise ``MathTexSplitError`` unless the top-level parts equal ``expected``; returns the mobject."""
+    got = mathtex_parts(mobject)
+    want = list(expected)
+    if got != want:
+        raise MathTexSplitError(
+            f"MathTex parts differ from what was intended.\n  expected: {want}\n  actual:   {got}\n"
+            "Hint: '{{' only opens a group at the start of the string or after a space, text between "
+            "groups keeps its spaces (' + '), and substrings_to_isolate / tex_to_color_map never add parts."
+        )
+    return mobject
+
+
+def _tex_keys(mobject: MathTex) -> list[str]:
+    """Strings that ``set_color_by_tex`` / ``tex_to_color_map`` can match exactly."""
+    matched = getattr(mobject, "matched_strings_and_ids", None)
+    if matched is not None:
+        return [tex for tex, _ in matched]
+    return mathtex_parts(mobject)
+
+
+def split_mathtex(*parts: str, **kwargs) -> MathTex:
+    r"""Build a ``MathTex`` in which every positional argument is exactly one part.
+
+    ``split_mathtex("a^2", "+", "b^2", "=", "c^2")`` is ``MathTex(...)`` plus verification:
+    it raises ``MathTexSplitError`` instead of silently producing a different split when an
+    argument is empty, contains ``{{`` (which Manim may or may not split further), or when
+    a ``tex_to_color_map`` / ``substrings_to_isolate`` entry matches nothing.
+    Pieces may cut through braces — ``split_mathtex(r"\frac{", "2", "}{", "4", "}")`` is fine.
+    """
+    for index, part in enumerate(parts):
+        if not isinstance(part, str):
+            raise MathTexSplitError(f"argument {index} is {type(part).__name__}, expected str")
+        if part == "":
+            raise MathTexSplitError(f"argument {index} is empty; Manim drops empty parts and shifts every index")
+        if "{{" in part:
+            raise MathTexSplitError(
+                f"argument {index} ({part!r}) contains '{{{{'. In split_mathtex each argument is already "
+                "one part: pass the inner pieces as separate arguments, or write '{ {' for literal nested braces."
+            )
+    mobject = MathTex(*parts, **kwargs)
+    assert_mathtex_parts(mobject, parts)
+
+    keys = _tex_keys(mobject)
+    wanted = list(kwargs.get("substrings_to_isolate") or []) + list((kwargs.get("tex_to_color_map") or {}).keys())
+    missing = [tex for tex in wanted if tex not in keys]
+    if missing:
+        raise MathTexSplitError(f"{missing} matched no part or isolated substring; available: {_unique(keys)}")
+    return mobject
+
+
+def color_mathtex(mobject: MathTex, colors: Mapping[str, object]) -> MathTex:
+    """``set_color_by_tex`` for each entry, but raise if an entry matches nothing.
+
+    Manim CE >= 0.20 matches by exact string only (a whole part or an isolated substring),
+    so a near-miss such as ``"c"`` against the part ``"c^2"`` colors nothing and reports nothing.
+    """
+    keys = _tex_keys(mobject)
+    missing = [tex for tex in colors if tex not in keys]
+    if missing:
+        raise MathTexSplitError(
+            f"{missing} matched no part or isolated substring (exact match only); available: {_unique(keys)}"
+        )
+    for tex, color in colors.items():
+        mobject.set_color_by_tex(tex, color)
+    return mobject
+
+
+@dataclass(frozen=True)
+class TexMatchReport:
+    """What ``TransformMatchingTex(source, target, key_map=...)`` will do, part by part."""
+
+    matched: tuple[str, ...]
+    key_mapped: tuple[tuple[str, str], ...]
+    unused_key_map: tuple[tuple[str, str], ...]
+    source_only: tuple[str, ...]
+    target_only: tuple[str, ...]
+
+    @property
+    def ok(self) -> bool:
+        """True when something visible really matches and every ``key_map`` entry is used."""
+        visible = [key for key in self.matched if key.strip()]
+        return bool(visible or self.key_mapped) and not self.unused_key_map
+
+    def __str__(self) -> str:
+        return (
+            f"matched (move in place): {list(self.matched)}\n"
+            f"key_map hits:            {list(self.key_mapped)}\n"
+            f"key_map misses:          {list(self.unused_key_map)}\n"
+            f"only in source (fade/morph out): {list(self.source_only)}\n"
+            f"only in target (fade/morph in):  {list(self.target_only)}"
+        )
+
+
+def _unique(items: Iterable[str]) -> list[str]:
+    seen: dict[str, None] = {}
+    for item in items:
+        seen.setdefault(item, None)
+    return list(seen)
+
+
+def tex_match_report(source: Mobject, target: Mobject, key_map: Mapping[str, str] | None = None) -> TexMatchReport:
+    """Predict which parts ``TransformMatchingTex`` matches, without building the animation.
+
+    Print it while drafting; ``report.ok`` is False when nothing visible matches (the
+    "transform" is really a cross-fade) or a ``key_map`` entry names a part that does not exist.
+    """
+    src = _unique(mathtex_parts(source))
+    dst = _unique(mathtex_parts(target))
+    matched = [key for key in src if key in dst]
+    src_left, dst_left = list(src), list(dst)
+    hits: list[tuple[str, str]] = []
+    misses: list[tuple[str, str]] = []
+    for key1, key2 in (key_map or {}).items():
+        if key1 in src_left and key2 in dst_left:
+            hits.append((key1, key2))
+            src_left.remove(key1)
+            dst_left.remove(key2)
+        else:
+            misses.append((key1, key2))
+    return TexMatchReport(
+        matched=tuple(matched),
+        key_mapped=tuple(hits),
+        unused_key_map=tuple(misses),
+        source_only=tuple(key for key in src_left if key not in dst_left),
+        target_only=tuple(key for key in dst_left if key not in src_left),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Text and classroom UI mobjects
+# ---------------------------------------------------------------------------
 
 
 def clamp_to_width(mob: Mobject, max_width: float) -> Mobject:
@@ -206,16 +657,18 @@ def clamp_to_width(mob: Mobject, max_width: float) -> Mobject:
 def korean_text(
     s: str,
     size: int = 28,
-    color: str = DEEP_NAVY.text,
+    color: str | None = None,
     weight: str = NORMAL,
     line_spacing: float = 0.84,
     font: str | None = None,
+    palette: Palette | None = None,
 ) -> Text:
+    """Pango ``Text`` in the detected Korean font; ``color`` defaults to the palette's text color."""
     return Text(
         s,
         font=font or pick_korean_font(),
         font_size=size,
-        color=color,
+        color=_pal(palette).text if color is None else color,
         weight=weight,
         line_spacing=line_spacing,
     )
@@ -223,14 +676,14 @@ def korean_text(
 
 def caption_card(
     s: str,
-    palette: Palette = DEEP_NAVY,
+    palette: Palette | None = None,
     size: int = 27,
     font: str | None = None,
     buff_down: float = 0.26,
 ) -> VGroup:
     """Bottom translucent subtitle card clamped safely inside the frame."""
-    text_color = "#F8FAFC" if palette is BRIGHT_WHITEBOARD else palette.text
-    t = korean_text(s, size=size, color=text_color, weight=BOLD, line_spacing=0.82, font=font)
+    pal = _pal(palette)
+    t = korean_text(s, size=size, color=pal.caption_fg, weight=BOLD, line_spacing=0.82, font=font)
     max_w = config.frame_width - 2.0
     clamp_to_width(t, max_w)
     box = RoundedRectangle(
@@ -238,7 +691,7 @@ def caption_card(
         width=t.width + 0.68,
         height=t.height + 0.34,
         stroke_width=0,
-        fill_color=palette.caption_bg,
+        fill_color=pal.caption_bg,
         fill_opacity=0.72,
     )
     t.move_to(box.get_center())
@@ -250,20 +703,25 @@ def caption_card(
 
 def label_box(
     s: str,
-    color: str = DEEP_NAVY.text,
+    color: str | None = None,
     size: int = 22,
-    fill: str = DEEP_NAVY.bg,
+    fill: str | None = None,
     opacity: float = 0.86,
     font: str | None = None,
+    palette: Palette | None = None,
 ) -> VGroup:
-    """Compact high-contrast badge for on-graph annotations (always FadeOut when stage ends)."""
-    t = korean_text(s, size=size, color=color, weight=BOLD, font=font)
+    """Compact high-contrast badge for on-graph annotations (always FadeOut when stage ends).
+
+    ``color`` defaults to the palette's text color and ``fill`` to its background color.
+    """
+    pal = _pal(palette)
+    t = korean_text(s, size=size, color=pal.text if color is None else color, weight=BOLD, font=font)
     box = RoundedRectangle(
         corner_radius=0.09,
         width=t.width + 0.22,
         height=t.height + 0.14,
         stroke_width=0,
-        fill_color=fill,
+        fill_color=pal.bg if fill is None else fill,
         fill_opacity=opacity,
     )
     t.move_to(box.get_center())
@@ -275,19 +733,21 @@ def label_box(
 def info_card(
     title: str,
     lines: Sequence[str],
-    accent: str = DEEP_NAVY.primary,
-    palette: Palette = DEEP_NAVY,
+    accent: str | None = None,
+    palette: Palette | None = None,
     width: float = 3.9,
     size: int = 23,
     font: str | None = None,
 ) -> VGroup:
     """Right-side or grid summary card with consistent z-index and padding."""
-    title_m = korean_text(title, size=25, color=accent, weight=BOLD, font=font)
+    pal = _pal(palette)
+    accent_color = pal.primary if accent is None else accent
+    title_m = korean_text(title, size=25, color=accent_color, weight=BOLD, font=font)
     body_mobs = [
         korean_text(
             line,
             size=size,
-            color=palette.text if i == 0 else palette.muted,
+            color=pal.text if i == 0 else pal.muted,
             weight=BOLD if i == 0 else NORMAL,
             font=font,
         )
@@ -301,10 +761,10 @@ def info_card(
         width=width,
         height=max(1.4, content.height + 0.48),
         corner_radius=0.20,
-        stroke_color=accent,
+        stroke_color=accent_color,
         stroke_opacity=0.70,
         stroke_width=2.0,
-        fill_color=palette.panel,
+        fill_color=pal.panel,
         fill_opacity=0.94,
     )
     content.move_to(bg.get_center())
@@ -315,20 +775,26 @@ def info_card(
 
 def korean_bullet_list(
     items: Iterable[str],
-    palette: Palette = DEEP_NAVY,
+    palette: Palette | None = None,
     size: int = 25,
     bullet_color: str | None = None,
     buff: float = 0.24,
     font: str | None = None,
 ) -> VGroup:
     """Korean-safe bullet list that does not invoke pdflatex BulletedList."""
-    b_color = bullet_color or palette.accent
+    pal = _pal(palette)
+    b_color = bullet_color or pal.accent
     rows = []
     for item in items:
         dot = Dot(radius=0.065, color=b_color)
-        txt = korean_text(item, size=size, color=palette.text, font=font)
+        txt = korean_text(item, size=size, color=pal.text, font=font)
         rows.append(VGroup(dot, txt).arrange(RIGHT, buff=0.20))
     return VGroup(*rows).arrange(DOWN, aligned_edge=LEFT, buff=buff)
+
+
+# ---------------------------------------------------------------------------
+# Coordinate-geometry helpers
+# ---------------------------------------------------------------------------
 
 
 def make_math_plane(
@@ -336,10 +802,11 @@ def make_math_plane(
     y_range: Sequence[float] = (-0.5, 4.2, 1),
     x_length: float = 8.2,
     y_length: float = 4.7,
-    palette: Palette = DEEP_NAVY,
+    palette: Palette | None = None,
     shift_vec: np.ndarray | None = None,
 ) -> NumberPlane:
     """Create a clean coordinate plane shifted left to clear a right-side info card."""
+    pal = _pal(palette)
     plane = NumberPlane(
         x_range=list(x_range),
         y_range=list(y_range),
@@ -347,12 +814,12 @@ def make_math_plane(
         y_length=y_length,
         axis_config={
             "include_tip": True,
-            "stroke_color": palette.axis,
+            "stroke_color": pal.axis,
             "stroke_width": 2.2,
             "stroke_opacity": 0.78,
         },
         background_line_style={
-            "stroke_color": palette.grid,
+            "stroke_color": pal.grid,
             "stroke_width": 1.0,
             "stroke_opacity": 0.24,
         },
@@ -380,16 +847,22 @@ def right_angle_marker(
     run_sign: int = 1,
     rise_sign: int = 1,
     size: float = 0.20,
-    color: str = DEEP_NAVY.accent,
+    color: str | None = None,
     stroke_width: float = 5.5,
+    palette: Palette | None = None,
 ) -> VMobject:
-    """Draw a coordinate-accurate right-angle square strictly inside a slope triangle."""
+    """Draw a coordinate-accurate right-angle square strictly inside a slope triangle.
+
+    ``run_sign`` is the sign of dx (the horizontal leg arrives at the corner from the
+    left when positive); ``rise_sign`` is the sign of dy (the vertical leg leaves the
+    corner upward when positive). ``color`` defaults to the palette's accent color.
+    """
     c = plane.c2p(*corner_xy)
     ux = _normalize(plane.c2p(1, 0) - plane.c2p(0, 0))
     uy = _normalize(plane.c2p(0, 1) - plane.c2p(0, 0))
     v_h = -ux * size * (1 if run_sign >= 0 else -1)
     v_v = uy * size * (1 if rise_sign >= 0 else -1)
-    marker = VMobject(color=color, stroke_width=stroke_width)
+    marker = VMobject(color=_pal(palette).accent if color is None else color, stroke_width=stroke_width)
     marker.set_points_as_corners([c + v_h, c + v_h + v_v, c + v_v])
     marker.set_z_index(20)
     return marker
@@ -399,13 +872,16 @@ def point_with_label(
     plane: NumberPlane,
     xy: tuple[float, float],
     label: str,
-    color: str = DEEP_NAVY.text,
+    color: str | None = None,
     direction: np.ndarray = UP,
     size: int = 22,
     font: str | None = None,
+    palette: Palette | None = None,
 ) -> VGroup:
-    dot = Dot(plane.c2p(*xy), radius=0.068, color=color)
-    txt = korean_text(label, size=size, color=color, weight=BOLD, font=font)
+    """Dot at plane coordinates ``xy`` with a Korean-safe label; ``color`` defaults to palette text."""
+    resolved = _pal(palette).text if color is None else color
+    dot = Dot(plane.c2p(*xy), radius=0.068, color=resolved)
+    txt = korean_text(label, size=size, color=resolved, weight=BOLD, font=font)
     txt.next_to(dot, direction, buff=0.09)
     g = VGroup(dot, txt)
     g.set_z_index(25)
@@ -417,22 +893,30 @@ def slope_triangle(
     start_xy: tuple[float, float],
     dx: float,
     dy: float,
-    color: str = DEEP_NAVY.primary,
-    palette: Palette = DEEP_NAVY,
+    color: str | None = None,
+    palette: Palette | None = None,
     name: str | None = None,
     h_label: str | None = None,
     v_label: str | None = None,
     fill_opacity: float = 0.14,
     angle_size: float = 0.20,
     inward_v_threshold_x: float = 4.8,
-    label_shift: np.ndarray = UP + LEFT,
+    label_shift: np.ndarray | None = None,
     font: str | None = None,
 ) -> tuple[VGroup, VGroup]:
     """Build a slope triangle returning (shapes_group, labels_group) separately.
 
     Separating shapes from labels makes ghost-free stage transitions trivial:
     `self.play(FadeOut(labels), shapes.animate.set_opacity(0.25))`.
+
+    Works for any sign of ``dx`` / ``dy``. Labels are placed outside the triangle: the
+    horizontal label on the far side from the rise, the vertical label on the far side
+    from the run, and the name beyond the end point (``label_shift`` overrides the last).
+    For a rightward triangle whose vertical leg sits at ``x >= inward_v_threshold_x`` the
+    vertical label flips inward so it cannot collide with a right-side card.
     """
+    pal = _pal(palette)
+    tri_color = pal.primary if color is None else color
     sx, sy = start_xy
     ex, ey = sx + dx, sy + dy
     corner = (ex, sy)
@@ -441,33 +925,38 @@ def slope_triangle(
     p_corner = plane.c2p(*corner)
     p_end = plane.c2p(ex, ey)
 
-    fill = Polygon(p_start, p_corner, p_end, stroke_width=0, fill_color=color, fill_opacity=fill_opacity)
-    h_seg = Line(p_start, p_corner, color=palette.run_color, stroke_width=6.5, stroke_opacity=0.95)
-    v_seg = Line(p_corner, p_end, color=palette.rise_color, stroke_width=6.5, stroke_opacity=0.95)
-    hyp = Line(p_start, p_end, color=color, stroke_width=4.5, stroke_opacity=0.90)
+    fill = Polygon(p_start, p_corner, p_end, stroke_width=0, fill_color=tri_color, fill_opacity=fill_opacity)
+    h_seg = Line(p_start, p_corner, color=pal.run_color, stroke_width=6.5, stroke_opacity=0.95)
+    v_seg = Line(p_corner, p_end, color=pal.rise_color, stroke_width=6.5, stroke_opacity=0.95)
+    hyp = Line(p_start, p_end, color=tri_color, stroke_width=4.5, stroke_opacity=0.90)
     ra = right_angle_marker(
         plane,
         corner,
         run_sign=1 if dx >= 0 else -1,
         rise_sign=1 if dy >= 0 else -1,
         size=angle_size,
-        color=palette.accent,
+        color=pal.accent,
     )
     shapes = VGroup(fill, h_seg, v_seg, hyp, ra)
     shapes.set_z_index(14)
 
     labels = VGroup()
     if name:
-        n_box = label_box(name, color=color, size=22, fill=palette.bg, font=font)
+        if label_shift is None:
+            label_shift = (UP if dy >= 0 else DOWN) + (LEFT if dx >= 0 else RIGHT)
+        n_box = label_box(name, color=tri_color, size=22, fill=pal.bg, font=font, palette=pal)
         n_box.next_to(p_end, label_shift, buff=0.14)
         labels.add(n_box)
     if h_label:
-        h_box = label_box(h_label, color=palette.run_color, size=21, fill=palette.bg, font=font)
+        h_box = label_box(h_label, color=pal.run_color, size=21, fill=pal.bg, font=font, palette=pal)
         h_box.next_to(h_seg, DOWN if dy >= 0 else UP, buff=0.11)
         labels.add(h_box)
     if v_label:
-        v_box = label_box(v_label, color=palette.rise_color, size=21, fill=palette.bg, font=font)
-        v_dir = LEFT if ex >= inward_v_threshold_x else RIGHT
+        v_box = label_box(v_label, color=pal.rise_color, size=21, fill=pal.bg, font=font, palette=pal)
+        if dx >= 0:
+            v_dir = LEFT if ex >= inward_v_threshold_x else RIGHT
+        else:
+            v_dir = LEFT
         v_box.next_to(v_seg, v_dir, buff=0.11)
         labels.add(v_box)
     labels.set_z_index(30)
