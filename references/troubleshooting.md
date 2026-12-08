@@ -4,7 +4,7 @@
 
 ### First Step for Any LaTeX Failure: `scripts/tex_doctor.py`
 
-Manim stops with `latex error converting to dvi. See log output above or the log file: <path>`. Feed that log (or the media folder — the newest log is picked) to the bundled diagnosis:
+Manim stops with `latex error converting to dvi. See log output above or the log file: <path>`. When the render was started with `scripts/run_manim.sh`, the diagnosis is appended to stderr automatically (`── tex_doctor: this run left a LaTeX log behind ──`; `MANIM_TEX_DOCTOR=0` turns it off). To run it by hand, pass the log, or a folder — the newest log in any `Tex/` folder below it is picked:
 
 ```bash
 python3 scripts/tex_doctor.py media/Tex/<hash>.log
@@ -16,7 +16,7 @@ It prints the real `!` error lines with the cause and the fix. The cases it reco
 | Log line | Usual cause in a Manim scene | Fix |
 |----------|------------------------------|-----|
 | `Unicode character 가 (U+AC00) not set up for use with LaTeX` | Hangul reached `pdflatex`, often through a hidden `Tex` (`Brace.get_text`, `BulletedList`, `BarChart(bar_names=...)`, `Title`, `\text{...}`) | Pango `Text(..., font=KFONT)`, or `use_korean_tex()` |
-| `Unicode character ^^H (U+0008)` / `Missing $ inserted` with control characters in the `.tex` | The string was not raw: `"\theta"`, `"\beta"`, `"\frac"` turned into tab / backspace / form feed | `MathTex(r"...")` |
+| `Unicode character ^^H (U+0008)` / `Missing $ inserted` with control characters in the `.tex`; under XeLaTeX `Text line contains an invalid character` | The string was not raw: `"\theta"`, `"\beta"`, `"\frac"` turned into tab / backspace / form feed | `MathTex(r"...")` |
 | `Undefined control sequence` right before a `\special{dvisvgm:raw <g ...` | A `substrings_to_isolate` / `tex_to_color_map` key cut a control word (`"a"` inside `\frac`, `"g"` inside `\right`) | Drop the short key; split with separate arguments or `{{...}}` |
 | `Undefined control sequence` (otherwise) | Typo, or a command that needs a package (`\mathscr` → `mathrsfs`) | Fix the name, or add the package to the `TexTemplate` preamble |
 | `File 'xxx.sty' not found` | TeX package not installed | `tlmgr install xxx`, or remove it from the template |
@@ -29,7 +29,8 @@ It prints the real `!` error lines with the cause and the fix. The cases it reco
 | `Double superscript` / `Double subscript` | `x^2^3` | `x^{2^3}` or `{x^2}^3` |
 | `Package fontspec Error: The font "X" cannot be found` | `\setmainhangulfont{X}` with a family XeTeX cannot see | `korean_tex_template()` (guards with `\IfFontExistsTF`), or fix the name |
 | `Package microtype Error: Disabling ligatures ...` | `TexTemplateLibrary.default` reused with `xelatex` | Build from a plain `TexTemplate`: `korean_tex_template()` |
-| No `!` error, but Manim says it cannot convert `.dvi` to SVG | An unescaped `%` commented out the rest of the line | `\%` |
+| No `!` error, but Manim says it cannot convert `.dvi` to SVG | An unescaped `%` commented out the rest of the line (also right after a line break: `\\%`) | `\%` |
+| No error at all, but text or a formula is missing on screen | Hangul in math mode under kotex (dropped), or a font without the glyphs (boxes) | `check_layout([...])` reports `empty_text` / `hangul_dropped` / `tofu`; build Korean formulas with `ko_mathtex(...)` |
 
 ### `LaTeX Error: Unicode character 가 (U+AC00) not set up for use with LaTeX`
 **Cause:** Default `pdflatex` cannot compile Hangul. Often triggered silently by hidden-`Tex` mobjects: `Brace.get_text("한글")`, `BulletedList("한글")`, `BarChart(bar_names=["한글"])`, `Title("한글")`, `Axes.get_x_axis_label("한글")`, or `MathTex(r"\text{한글}")`.
@@ -46,7 +47,7 @@ It prints the real `!` error lines with the cause and the fix. The cases it reco
 
 ### Hangul Is Missing but Nothing Failed (kotex Active)
 **Cause:** Bare Hangul in math mode. `MathTex(r"기울기 = m")`, `Tex(r"$기울기$")`, and `axes.get_x_axis_label("시간")` (which builds a `MathTex`) compile under kotex and render no Hangul glyphs.
-**Fix:** Wrap Hangul in `\text{...}` inside math, or pass a `Text` / `Tex` object: `axes.get_x_axis_label(Text("시간", font=KFONT, font_size=24))`.
+**Fix:** Wrap Hangul in `\text{...}` inside math (`ko_mathtex(...)` does it and verifies the result), or pass a `Text` / `Tex` object: `axes.get_x_axis_label(Text("시간", font=KFONT, font_size=24))`. `check_layout([label, eq])` reports these as `empty_text` / `hangul_dropped`.
 
 ### Korean Tofu (`□□□`) or Broken Font Fallback
 **Cause:** Font name not installed (e.g., hardcoding `"Menlo"` or Linux font on macOS).
@@ -121,7 +122,8 @@ self.play(FadeOut(Group(*self.mobjects)))
 - **`TransformMatchingTex` only cross-fades**: no part has the same `tex_string` on both sides, or the `key_map` keys do not exist (`{"+": "-"}` against the parts `" + "` / `" - "`). `substrings_to_isolate` does not help — it adds no parts. Print `tex_match_report(src, dst, key_map)` from `lib/manim_kit.py`.
 - **`eq[i]` / `index_labels(eq)` see one part**: the formula is a single string (or only uses `substrings_to_isolate`). Split it, or label glyphs with `index_labels(eq[0])`.
 - **`substrings_to_isolate` breaks LaTeX**: Never isolate a short substring that collides with LaTeX command names (e.g., `"g"` inside `\right`, `"a"` inside `\frac`). Split with separate arguments or `{{...}}` instead.
-- **Hangul vanished under kotex**: bare Hangul in math mode is dropped without error — wrap it in `\text{...}` (see section 1).
+- **Hangul vanished under kotex**: bare Hangul in math mode is dropped without error — wrap it in `\text{...}` or use `ko_mathtex(...)` (see section 1).
+- **`tex_match_report` / `mathtex_parts` raise `MathTexSplitError`**: the group contains something `TransformMatchingTex` cannot match either — a `Text`, a `SingleStringMathTex`, or a single part sliced out of a `MathTex` (Manim itself fails there with a bare `AssertionError`). Pass whole `MathTex` / `Tex` mobjects, or use `TransformMatchingShapes`.
 - **`manim.cfg` settings ignored**: Move keys from invalid `[renderer]`/`[tex]` sections into `[CLI]`.
 - **Updater fights animation**: Wrap manual animation in `mob.suspend_updating()` / `mob.resume_updating()`.
 - **Duplicate animation error**: Chain in one call: `self.play(c.animate.shift(RIGHT).set_color(RED))`.
@@ -136,4 +138,5 @@ self.play(FadeOut(Group(*self.mobjects)))
 3. **Inspect equation part indices**: temporarily add `self.add(index_labels(eq))`, or `print(mathtex_parts(eq))` / `print(tex_match_report(a, b))` from `lib/manim_kit.py`
 4. **Check overlaps across the full video**: `python3 scripts/qa_frames.py <clip.mp4> --out qa_out --interval 2`
 5. **Clear stale cache**: pass `--disable_caching` or delete `media/`
-6. **Explain a LaTeX compile failure**: `python3 scripts/tex_doctor.py media`
+6. **Explain a LaTeX compile failure**: printed automatically by `scripts/run_manim.sh`; by hand `python3 scripts/tex_doctor.py media`
+7. **Check the layout in code**: `check_layout([title, card, caption], no_overlap=[card, caption], raise_on_issue=True)` before the `self.play(...)` of a stage

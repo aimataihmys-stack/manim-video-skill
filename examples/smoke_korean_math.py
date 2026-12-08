@@ -8,6 +8,7 @@ Exercises:
 - Ghost-free stage transitions (FadeOut labels separately from shapes)
 - Exact coordinate-geometry right-angle markers
 - Split MathTex (separate arguments) + TransformMatchingTex with verified part matching + ChangeDecimalToValue counter
+- check_layout(): titles, cards, labels and captions stay inside the frame and off each other
 - Clean Group(*self.mobjects) scene exit
 
 Run:
@@ -50,6 +51,7 @@ if str(KIT_DIR) not in sys.path:
 from manim_kit import (  # noqa: E402
     DEEP_NAVY,
     caption_card,
+    check_layout,
     clip_x_for_card,
     info_card,
     korean_text,
@@ -104,6 +106,8 @@ class KoreanSlopeSmokeScene(Scene):
             fill_opacity=0.16, angle_size=0.19, label_shift=UP + LEFT, font=kfont,
         )
         self.play(Create(u1_shapes), FadeIn(u1_labels), FadeIn(card1, shift=LEFT * 0.12), run_time=1.2)
+        # Layout QA on what is on screen now: inside the frame, and the card / caption / labels apart.
+        check_layout([title, card1, cap, u1_labels], no_overlap=[title, card1, cap, *u1_labels], raise_on_issue=True)
         self.wait(1.2)
 
         # 3. Repeat 1x units and overlay 2x big triangle while preserving unit structure!
@@ -163,6 +167,7 @@ class KoreanSlopeSmokeScene(Scene):
         pct_unit.always.next_to(pct_num, RIGHT, buff=0.06)
 
         cap3 = caption_card("따라서 직선 위 어느 두 점을 잡아도 기울기 m = 1/2로 항상 일정합니다.", palette=pal, font=kfont)
+        check_layout([card, eq1, pct_row, cap3, big2_labels], no_overlap=[card, eq1, pct_row, cap3, *big2_labels], raise_on_issue=True)
         self.play(ReplacementTransform(cap, cap3), Write(eq1), FadeIn(pct_row), run_time=0.9)
         cap = cap3
         self.play(

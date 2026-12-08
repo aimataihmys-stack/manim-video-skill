@@ -33,6 +33,23 @@ if caption.width > config.frame_width - 1.4:
 title.to_edge(UP, buff=0.4)
 ```
 
+### Layout Check in Code (`check_layout`)
+
+Catch the mechanical failures before rendering: call `check_layout` on the mobjects of a stage once they are positioned. It reports anything that crosses the frame or sits closer than `margin` to an edge, bounding boxes that overlap among the mobjects you name in `no_overlap`, and text that compiled but drew nothing (Hangul dropped in math mode, missing-glyph boxes).
+
+```python
+from manim_kit import caption_card, check_layout, info_card, korean_text
+
+title = korean_text("직선의 기울기", size=40).to_edge(UP, buff=0.4)
+card = info_card("기본 움직임", ["가로거리 2", "세로거리 1"]).to_edge(RIGHT, buff=0.36)
+caption = caption_card("가로로 2만큼 가면, 세로로 1만큼 올라갑니다.")
+
+issues = check_layout([title, card, caption], no_overlap=[title, card, caption])
+assert issues == [], issues  # or: check_layout(..., raise_on_issue=True)
+```
+
+Choose the targets yourself — titles, cards, labels, captions. A `NumberPlane` or a background that is meant to reach the frame edge is not a target (`check_layout(self, ignore=[plane])` checks every other top-level mobject). The check sees bounding boxes only; overlapping strokes inside a group, ghost layers and bad contrast still need the contact sheet.
+
 ### Minimum Font Size & Density
 - Floor: `font_size >= 18` everywhere; prefer `22–28` for Korean captions and card body lines.
 - **Hard active-element cap: 5–6 simultaneous focal items.** When density rises, remove completed labels, dim background geometry, or split into another beat/scene.
@@ -83,6 +100,7 @@ Bottom caption zone: y ∈ [-6.6, -5.1]  (clear of Shorts/Reels UI buttons)
 ## 5. Pre-Render Gate (Before Running `-qh`)
 
 - [ ] All scenes render cleanly at `-ql` with zero tracebacks or LaTeX errors
+- [ ] `check_layout(...)` returns no issue for every stage's titles, cards, labels and caption
 - [ ] Contact sheet generated with `python3 scripts/qa_frames.py <video.mp4> --out qa_out --interval 3`
 - [ ] Every frame in `qa_out/contact_sheet.jpg` visually inspected:
   - [ ] Zero overlapping text or ghost label boxes

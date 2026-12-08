@@ -244,7 +244,18 @@ cases = MathTex(r"f(x) = \begin{cases} x^2 & (x \ge 0\text{일 때}) \\ -x^2 & (
 ```
 
 - **In math mode, wrap Hangul in `\text{...}`.** Bare Hangul in `MathTex(r"기울기 = m")` or `Tex(r"$기울기$")` compiles without error and simply disappears (zero glyphs), even with kotex active.
-- `use_korean_tex()` raises a clear error if `xelatex` or `kotex.sty` is missing; `use_korean_tex(required=False)` returns `False` instead so the scene can fall back to `VGroup(Text(...), MathTex(...))`.
+- **`ko_mathtex(...)` does the wrapping and checks the result.** It is `MathTex` with every math-mode Hangul run put inside `\text{...}`, and it raises `HangulDroppedError` if a Hangul group still rendered no glyphs (a template without kotex, a font without Hangul):
+
+<!-- snippet: korean-tex -->
+```python
+from manim_kit import ko_mathtex, use_korean_tex
+
+use_korean_tex()
+eq = ko_mathtex(r"기울기", "=", r"\frac{", "세로", "}{", "가로", "}")  # parts: \text{기울기}, =, \frac{, \text{세로}, ...
+cases = ko_mathtex(r"f(x) = \begin{cases} x^2 & (x \ge 0일 때) \\ -x^2 & (x < 0일 때) \end{cases}")
+```
+
+- `use_korean_tex()` raises a clear error if `xelatex`, `kotex.sty` or `xetexko.sty` is missing; `use_korean_tex(required=False)` returns `False` instead so the scene can fall back to `VGroup(Text(...), MathTex(...))`.
 - Details, font matching, and the hidden-`Tex` traps: `references/korean-and-typography.md`.
 
 ---
@@ -258,13 +269,43 @@ python3 scripts/tex_doctor.py media/Tex/<hash>.log
 python3 scripts/tex_doctor.py media            # newest log under media/Tex
 ```
 
-It extracts the real `!` error lines and names the usual cause — Hangul under `pdflatex`, a non-raw string, an isolation key cutting a control word, a split before `\hline`, a missing package or font — with the fix. See `references/troubleshooting.md`.
+It extracts the real `!` error lines and names the usual cause — Hangul under `pdflatex`, a non-raw string, an isolation key cutting a control word, a split before `\hline`, a missing package or font — with the fix. When a render started through `scripts/run_manim.sh` fails on LaTeX, the same summary is appended to stderr automatically. See `references/troubleshooting.md`.
+
+---
+
+## Optional: Typst Instead of LaTeX (`Typst`, `MathTypst`)
+
+Manim CE ships Typst mobjects; they need the extra `typst` Python package and no TeX installation. Measured on Manim CE v0.22.1 with `typst` 0.15.2 (this skill's other examples and helpers stay LaTeX-based):
+
+```bash
+MANIM_WITH=typst bash scripts/run_manim.sh -ql script.py SceneName   # uvx --with typst
+```
+
+<!-- snippet: requires=typst -->
+```python
+eq = MathTypst("{{ a^2 + b^2 : lhs }} = {{ c^2 : rhs }}")  # Typst math syntax, labeled groups
+eq.select("lhs").set_color(RED)
+eq.select("rhs").set_color(BLUE)
+
+ko = Typst("기울기 $m = 1/2$")  # Hangul renders without kotex or XeLaTeX
+
+src = MathTypst("a^2 + b^2 = c^2")
+dst = MathTypst("c^2 = a^2 + b^2")
+self.add(src)
+self.play(TransformMatchingShapes(src, dst))  # TransformMatchingTex raises AssertionError on Typst mobjects
+```
+
+- **Different syntax.** Typst math, not LaTeX: `(Delta y) / (Delta x)` for a fraction, `"text"` for words inside math.
+- **Different grouping.** `{{ content : label }}` + `eq.select("label")`. The `MathTex` rules above (parts, `tex_string`, `set_color_by_tex`, `TransformMatchingTex`) do not apply; morph with `TransformMatchingShapes`.
+- **Without the package** every Typst mobject raises `ImportError: TypstMobject requires the 'typst' Python package`.
+- **Speed (this Mac):** ten new formulas took 1.1 s with `MathTypst` and 3.7 s with `MathTex` (pdflatex, empty cache). Both cache their output afterwards.
+- Not covered by this skill's kit: `ko_mathtex`, `split_mathtex`, `tex_match_report` and `scripts/tex_doctor.py` are LaTeX-only.
 
 ---
 
 ## Version Notes (Measured, Not Assumed)
 
-`MathTex` was rewritten in v0.20.0 ([PR #4515](https://github.com/ManimCommunity/manim/pull/4515)) and the `{{` rule changed again in v0.20.1 ([PR #4602](https://github.com/ManimCommunity/manim/pull/4602)). Behavior measured with `tests/probe_mathtex_versions.py`:
+`MathTex` was rewritten in v0.20.0 ([PR #4515](https://github.com/ManimCommunity/manim/pull/4515)). That release split at every `{{` and `}}`, including the ones that occur naturally in LaTeX ([issue #4601](https://github.com/ManimCommunity/manim/issues/4601)), and v0.20.1 replaced it with the current rule ([PR #4602](https://github.com/ManimCommunity/manim/pull/4602)). **Use v0.20.1 or newer; this skill is verified on v0.22.1.** Behavior measured with `tests/probe_mathtex_versions.py`:
 
 | Behavior | v0.19.2 | v0.20.0 | v0.20.1 / v0.21.0 / v0.22.1 |
 |---|---|---|---|
@@ -276,4 +317,4 @@ It extracts the real `!` error lines and names the usual cause — Hangul under 
 | `set_color_by_tex("a", ...)` on part `a^2` | colors it (substring match) | **nothing** (exact match) | nothing (exact match) |
 | `get_parts_by_tex()` | exists | **removed** | removed |
 
-Everything in this file follows the v0.20.1+ column. The recommended forms (separate arguments, or `{{` after a space) split the same way on v0.20.0 through v0.22.1.
+Everything in this file follows the v0.20.1+ column. The recommended forms (separate arguments, or `{{` after a space) split the same way on v0.20.0 through v0.22.1. `bash scripts/setup.sh` warns when the installed Manim is older than v0.20.1 or a pre-release; `MANIM_VERSION=0.22.1 bash scripts/run_manim.sh ...` pins the verified release.

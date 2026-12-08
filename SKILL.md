@@ -4,7 +4,7 @@ description: "Manim Community Edition (v0.20.1–v0.22, verified on v0.22.1) ani
 version: 2.1.0
 license: MIT
 author: "aimataihmys-stack (standalone edition; derived from SHL0MS & Hermes Agent MIT skill)"
-platforms: [macos, linux, windows]
+platforms: [macos, linux]
 ---
 
 # Manim Video Production Pipeline (v2.1)
@@ -46,9 +46,9 @@ bash "$SKILL_DIR/scripts/run_manim.sh" -qh script.py SceneName       # final ren
 bash "$SKILL_DIR/scripts/run_manim.sh" --python-exec check.py        # plain Python with manim importable
 ```
 
-`run_manim.sh` uses a local Python that can `import manim` if there is one, otherwise `uvx --python 3.12 --from manim` (never the macOS system Python 3.9 — Manim needs 3.10+). Overrides: `MANIM_VERSION=0.22.1` pins the uvx version, `MANIM_UVX=/path/to/uvx`, `MANIM_PYTHON=3.12`, `MANIM_RUNNER=local|uvx`; `--which` prints what will be used. Details: `references/rendering.md`.
+`run_manim.sh` uses a local Python that can `import manim` if there is one, otherwise `uvx --python 3.12 --from manim` (never the macOS system Python 3.9 — Manim needs 3.10+). When a render fails on LaTeX it appends the `tex_doctor` diagnosis to stderr. Overrides: `MANIM_VERSION=0.22.1` pins the uvx version, `MANIM_UVX=/path/to/uvx`, `MANIM_PYTHON=3.12`, `MANIM_RUNNER=local|uvx`, `MANIM_WITH=typst` (extra packages); `--which` prints what will be used. Details: `references/rendering.md`.
 
-Required: Python 3.10+ for Manim (3.12 recommended), Manim CE v0.20.1+ (v0.22.1 recommended), LaTeX (`pdflatex`; `xelatex` + `kotex` only for Korean inside LaTeX), `ffmpeg`.
+Required: Python 3.10+ for Manim (3.12 recommended), Manim CE v0.20.1+ (v0.22.1 is the verified release; `setup.sh` warns about older and pre-release versions), LaTeX (`pdflatex`; `xelatex` + `kotex` only for Korean inside LaTeX), `ffmpeg`. Platforms: macOS and Linux. On Windows use WSL2 (not verified); the scripts are POSIX shell and do not support Git Bash.
 
 ### Using the Helper Kit (`lib/manim_kit.py`) in a Project
 
@@ -87,9 +87,9 @@ PLAN (plan.md) -> CODE (script.py) -> DRAFT RENDER (-ql) -> VISUAL QA (qa_frames
 1. **PLAN** — `plan.md`: audience, misconception, aha moment, palette, scene breakdown, narration/caption beats (template and project layout: `references/scene-planning.md`).
 2. **CODE** — `script.py` with shared constants or `manim_kit` helpers. Keep scenes independently renderable (or use `self.next_section()`).
 3. **DRAFT RENDER** — iterate at `-ql`; check dense typography at `-qm`.
-4. **VISUAL QA (mandatory)** — `python3 "$SKILL_DIR/scripts/qa_frames.py" media/videos/script/480p15/SceneName.mp4 --out qa_out --interval 3`, then inspect `qa_out/contact_sheet.jpg` for overlapping labels, card-vs-graph collisions, edge clipping, broken Hangul, and ghost text layers.
+4. **VISUAL QA (mandatory)** — `python3 "$SKILL_DIR/scripts/qa_frames.py" media/videos/script/480p15/SceneName.mp4 --out qa_out --interval 3`, then inspect `qa_out/contact_sheet.jpg` for overlapping labels, card-vs-graph collisions, edge clipping, broken Hangul, and ghost text layers. In code, `check_layout([...])` catches the mechanical part (off-frame, overlaps, text that drew nothing) before rendering.
 5. **PRODUCTION RENDER** — re-render approved scenes at `-qh`.
-6. **STITCH & AUDIO (optional)** — `ffmpeg` concat / narration / BGM (`references/rendering.md`).
+6. **STITCH & AUDIO (optional)** — narration clip + subtitles per beat with `add_narration(self, audio=..., srt=...)`, `ffmpeg` concat / BGM (`references/rendering.md`).
 
 ---
 
@@ -102,7 +102,7 @@ PLAN (plan.md) -> CODE (script.py) -> DRAFT RENDER (-ql) -> VISUAL QA (qa_frames
 4. **Graph vs side card.** Shift the plane left, clip curves before the card (`clip_x_for_card`), flip right-edge labels inward, and keep `z_index` layers explicit (plane `0`, curve `4`, fills `10–15`, markers `20`, dots `25`, label boxes `30`, cards `40`, caption `50`). → `references/math-education.md`
 5. **Right-angle markers on coordinate planes.** `RightAngle` can land in the wrong quadrant; use `right_angle_marker()` / `slope_triangle()` from the kit.
 6. **Preserve unit structure.** For `2배`/`3배` slope triangles keep the `1배` unit shapes visible inside the larger one and state the count (`1배 3개가 모여 3배`).
-7. **Edges and width.** `.to_edge(..., buff >= 0.4)` (`0.26–0.35` only for full-width caption bars), clamp long text with `scale_to_fit_width(config.frame_width - 1.2)`, never animate a mobject that was not added.
+7. **Edges and width.** `.to_edge(..., buff >= 0.4)` (`0.26–0.35` only for full-width caption bars), clamp long text with `scale_to_fit_width(config.frame_width - 1.2)`, never animate a mobject that was not added. Verify a stage with `check_layout([title, card, caption], no_overlap=[card, caption], raise_on_issue=True)`. → `references/production-quality.md`
 
 ### `MathTex` (Rules Changed in CE v0.20 — Old Tutorials Are Wrong)
 8. **Raw strings always:** `MathTex(r"\frac{1}{2}")`.
@@ -110,11 +110,11 @@ PLAN (plan.md) -> CODE (script.py) -> DRAFT RENDER (-ql) -> VISUAL QA (qa_frames
 10. **`TransformMatchingTex` matches parts by exact `tex_string`.** Text between `{{}}` groups keeps its spaces (`" + "`), so `key_map={"+": "-"}` needs `+` and `-` to be parts of their own (separate arguments). CE uses `key_map=` / `transform_mismatches=True` (not ManimGL `matched_keys=`).
 11. **`substrings_to_isolate` / `tex_to_color_map` are for color only** — they add no parts, so they do not help `TransformMatchingTex`, `eq[i]`, or `index_labels(eq)`. `set_color_by_tex` is an exact match and silently does nothing on a near miss. (`t2c=` on `MathTex` is ManimGL-only; `get_parts_by_tex` was removed.)
 12. **Verify the split while drafting:** `print([p.tex_string for p in eq])`, or the kit's `split_mathtex`, `color_mathtex`, `tex_match_report`, which raise instead of failing silently. Full rules, table, and version notes → `references/equations.md`.
-13. **A LaTeX compile failed?** `python3 "$SKILL_DIR/scripts/tex_doctor.py" media` prints the real error with cause and fix. → `references/troubleshooting.md`
+13. **A LaTeX compile failed?** `run_manim.sh` appends the diagnosis (real error, cause, fix) to stderr; by hand: `python3 "$SKILL_DIR/scripts/tex_doctor.py" media`. → `references/troubleshooting.md`
 
 ### Korean Inside LaTeX
 14. **`pdflatex` crashes on Hangul**, including hidden `Tex` mobjects: `Brace.get_text()`, `BulletedList`, `BarChart(bar_names=...)`, `Title`, `Axes.get_x_axis_label("한글")`, `\text{한글}`. Either build Pango `Text` (`brace.put_at_tip(Text(...))`, `korean_bullet_list(...)`), or call `use_korean_tex()` (XeLaTeX + kotex, Hangul font matched to the Pango font, clear error if the toolchain is missing).
-15. **Even with kotex, bare Hangul in math mode vanishes without an error** (`MathTex(r"기울기 = m")`, `axes.get_x_axis_label("시간")`). Wrap it in `\text{...}` or pass a `Text` object.
+15. **Even with kotex, bare Hangul in math mode vanishes without an error** (`MathTex(r"기울기 = m")`, `axes.get_x_axis_label("시간")`). Build Korean formulas with `ko_mathtex(...)` (wraps Hangul in `\text{...}` and raises if it did not render), or pass a `Text` object; `check_layout` reports formulas that lost their Hangul.
 
 ### Verified CE v0.19–v0.22 Signatures (No ManimGL Leakage)
 16. `Sector(radius=2, ...)` · `Code(code_string=..., language="python", paragraph_config={"font_size": 20})` · `always_redraw(lambda: Brace(square, UP))` · `not_quite_there(smooth, 0.7)` · `turn_animation_into_updater(Rotating(gear, angle=TAU, run_time=8), cycle=True)` · `Graph(..., layout="tree", layout_config={"root_vertex": 1})` · `manim.cfg` keys under `[CLI]`.
@@ -130,13 +130,14 @@ The error-message → fix table for these is in `references/troubleshooting.md`.
 | Path | Purpose |
 |------|---------|
 | `scripts/setup.sh` | Environment check: Manim through the launcher, LaTeX (`pdflatex`/`xelatex`/`kotex`/`dvisvgm`), `ffmpeg`, Korean/mono Pango fonts |
-| `scripts/run_manim.sh` | Launcher: local Manim or `uvx` fallback, `MANIM_VERSION` pin, puts the kit on `PYTHONPATH` |
+| `scripts/run_manim.sh` | Launcher: local Manim or `uvx` fallback, `MANIM_VERSION` pin, puts the kit on `PYTHONPATH`, explains LaTeX failures |
 | `scripts/qa_frames.py` | Timestamped frames + labeled `contact_sheet.jpg`, resolution/duration/fps via `ffprobe` |
 | `scripts/tex_doctor.py` | Explains a failed LaTeX compile from Manim's `.log`: real error lines, cause, fix |
-| `lib/manim_kit.py` | Palettes + `set_default_palette`, cached font detection, `use_korean_tex` / `korean_tex_template`, MathTex helpers (`split_mathtex`, `color_mathtex`, `tex_match_report`), `caption_card`, `info_card`, `label_box`, `korean_bullet_list`, `make_math_plane`, `right_angle_marker`, `slope_triangle`, `safe_fadeout` |
-| `examples/smoke_korean_math.py` | Korean slope lesson scene: typography, unit triangles, formula morph, counter |
-| `examples/smoke_korean_tex.py` | Korean-inside-LaTeX scene (XeLaTeX + kotex) with a split formula morph |
-| `tests/verify_skill.py` | Self-test: static checks, every doc example executed against Manim, kit unit tests, optional `--render` |
+| `lib/manim_kit.py` | Palettes + `set_default_palette`, cached font detection, `use_korean_tex` / `korean_tex_template` / `ko_mathtex`, MathTex helpers (`split_mathtex`, `color_mathtex`, `tex_match_report`), `check_layout`, `add_narration` / `read_srt`, `caption_card`, `info_card`, `label_box`, `korean_bullet_list`, `make_math_plane`, `right_angle_marker`, `slope_triangle`, `safe_fadeout` |
+| `examples/smoke_korean_math.py` | Korean slope lesson scene: typography, unit triangles, formula morph, counter, layout checks |
+| `examples/smoke_korean_tex.py` | Korean-inside-LaTeX scene (XeLaTeX + kotex): `ko_mathtex`, split formula morph |
+| `examples/smoke_narration_sync.py` | Narration clip + SRT subtitles placed with `add_narration` |
+| `tests/verify_skill.py` | Self-test: static checks (default), `--snippets` runs the kit tests and every doc example against Manim, `--render` also renders the examples |
 
 ---
 
@@ -146,7 +147,7 @@ The error-message → fix table for these is in `references/troubleshooting.md`.
 |------|----------|
 | `references/korean-and-typography.md` | Korean/CJK fonts, `Write()` jamo rule, `XeLaTeX`+`kotex` (font and size matching), hidden-`Tex` traps, reading speed, `edge-tts` narration |
 | `references/math-education.md` | K-12 math video patterns: unit-structure preservation, right-angle markers, ghost-label ban, `z_index` table, classroom arcs, light/9:16 templates |
-| `references/equations.md` | `MathTex` splitting rules (v0.20.1+), `TransformMatchingTex`, coloring, `index_labels()`, matrices/cases, Korean LaTeX, version notes |
+| `references/equations.md` | `MathTex` splitting rules (v0.20.1+), `TransformMatchingTex`, coloring, `index_labels()`, matrices/cases, Korean LaTeX (`ko_mathtex`), optional Typst, version notes |
 | `references/animations.md` | Creation, removal, transforms, rate functions, `mobject.always`, `always_redraw`, `TracedPath`, `ShowPassingFlash` |
 | `references/mobjects.md` | Text/MathTex, shapes, `Sector`, `Code` (v0.19+), `VGroup` vs `Group`, `Table`, matrices, CSG booleans, nonlinear transforms |
 | `references/graphs-and-data.md` | `Axes`, `NumberPlane`, `BarChart`, `ChangeDecimalToValue`, `Graph`/`DiGraph`, vector fields, `ComplexPlane`, calculus plots |
@@ -157,8 +158,8 @@ The error-message → fix table for these is in `references/troubleshooting.md`.
 | `references/scene-planning.md` | Narrative arcs, single-vs-multi-scene continuity, project layout, `plan.md` template, creative divergence prompts |
 | `references/animation-design-thinking.md` | Animate vs static, beat decomposition, pacing & Korean syllable timing, dim-and-reveal, pipeline granularity |
 | `references/paper-explainer.md` | 5-minute paper explainer workflow, 3 pre-code gates, first-principles equations, ML/Physics/Systems patterns |
-| `references/rendering.md` | Launcher options, CLI presets, `manim.cfg` (`[CLI]`), sections, aspect ratios, ffmpeg stitching/audio/GIF, narration options |
-| `references/production-quality.md` | Pre-code / pre-render / post-render checklists, spatial coordinate budgets, 6-element cap |
+| `references/rendering.md` | Launcher options, CLI presets, `manim.cfg` (`[CLI]`, `[video_encoder]`), sections, aspect ratios, ffmpeg stitching/audio/GIF, narration + subtitles (`edge-tts`, `add_narration`) |
+| `references/production-quality.md` | Pre-code / pre-render / post-render checklists, `check_layout`, spatial coordinate budgets, 6-element cap |
 | `references/troubleshooting.md` | `tex_doctor` error table, Korean/LaTeX errors, `VGroup`/`Group`, CE API crashes, silent `MathTex` pitfalls, debugging workflow |
 
 ---
@@ -166,6 +167,7 @@ The error-message → fix table for these is in `references/troubleshooting.md`.
 ## Verifying the Skill Itself
 
 ```bash
-python3 "$SKILL_DIR/tests/verify_skill.py"            # static checks + (if Manim runs) kit tests and every doc example
-python3 "$SKILL_DIR/tests/verify_skill.py" --render   # also renders the two example scenes and builds a contact sheet
+python3 "$SKILL_DIR/tests/verify_skill.py"             # static checks only (seconds, never starts Manim)
+python3 "$SKILL_DIR/tests/verify_skill.py" --snippets  # + kit unit tests and every doc example executed against Manim
+python3 "$SKILL_DIR/tests/verify_skill.py" --render    # + renders the example scenes and builds a contact sheet
 ```

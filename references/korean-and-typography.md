@@ -112,8 +112,9 @@ piecewise = MathTex(
 
 What `use_korean_tex()` (and the underlying `korean_tex_template()`) take care of:
 
-- **Font match.** With `\usepackage{kotex}` alone, Hangul is set in kotex's default serif (UnBatang), which looks out of place next to Pango sans `Text`. The template adds `\setmainhangulfont` / `\setsanshangulfont` for the same family `pick_korean_font()` returns, wrapped in `\IfFontExistsTF{...}` so a family XeTeX cannot find falls back to the kotex default instead of failing. Pass `font="Noto Serif KR"` to choose a family, `font=False` for the kotex default.
-- **Missing toolchain.** `use_korean_tex()` raises `KoreanTexUnavailable` naming what is missing (`xelatex`, or `kotex.sty`) and how to install it. `use_korean_tex(required=False)` returns `False` instead, so one script can fall back to Option A:
+- **Font match.** With `\usepackage{kotex}` alone, Hangul is set in kotex's default serif (UnBatang), which looks out of place next to Pango sans `Text`. The template adds `\setmainhangulfont` and `\setsanshangulfont` for the same family `pick_korean_font()` returns — only a family Pango reports as installed — each wrapped in `\IfFontExistsTF{...}` so a family XeTeX cannot find falls back to the kotex default instead of failing with a fontspec error. Pass `font="Noto Serif KR"` to choose a family, `font=False` for the kotex default; `sans=False` (or `sans="Some Sans KR"`) treats `\textsf` separately.
+- **Plain base template.** The template starts from an empty `TexTemplate`. Do not graft `xelatex` onto `TexTemplateLibrary.default`: its pdfTeX-only `\DisableLigatures` line fails under XeLaTeX (`Package microtype Error`).
+- **Missing toolchain.** `use_korean_tex()` raises `KoreanTexUnavailable` naming what is missing (`xelatex`, `kotex.sty`, or the XeTeX backend `xetexko.sty`) and how to install it. `use_korean_tex(required=False)` returns `False` instead, so one script can fall back to Option A:
 
 <!-- snippet: korean-tex -->
 ```python
@@ -125,8 +126,19 @@ else:
     label = VGroup(korean_text("기울기", size=28), MathTex("m", font_size=36)).arrange(RIGHT, buff=0.2)
 ```
 
-- **Size match.** At the same `font_size` and the same family, Pango `Text` is about `1.34×` larger than kotex `Tex` (measured ratio `1.338`, exported as `TEX_PANGO_SIZE_RATIO`). For Hangul that must look the same size in both pipelines, use `Tex(..., font_size=28 * TEX_PANGO_SIZE_RATIO)` next to `Text(..., font_size=28)`.
-- **Math mode drops bare Hangul.** kotex typesets Hangul only in text mode. `MathTex(r"기울기 = m")` and `Tex(r"$기울기$")` compile without error and render **no Hangul glyphs at all**. Inside math, always write `\text{기울기}`.
+- **Size match.** At the same `font_size` and the same family, Pango `Text` is about `1.34×` larger than kotex `Tex`. The ratio `1.338` (exported as `TEX_PANGO_SIZE_RATIO`) was **measured on one Mac** (Manim CE 0.22.1, TeX Live 2026; Pretendard, Apple SD Gothic Neo and AppleGothic gave 1.338–1.343) — treat it as a starting value on other systems. For Hangul that must look the same size in both pipelines, use `Tex(..., font_size=tex_font_size(28))` next to `Text(..., font_size=28)`.
+- **Math mode drops bare Hangul.** kotex typesets Hangul only in text mode. `MathTex(r"기울기 = m")` and `Tex(r"$기울기$")` compile without error and render **no Hangul glyphs at all**. Inside math, always write `\text{기울기}` — or build the formula with `ko_mathtex(...)`, which wraps every math-mode Hangul run in `\text{...}` and raises `HangulDroppedError` if it still did not render:
+
+<!-- snippet: korean-tex -->
+```python
+from manim_kit import check_layout, ko_mathtex, use_korean_tex
+
+use_korean_tex()
+eq = ko_mathtex(r"기울기 = \frac{세로}{가로}")  # compiled as \text{기울기} = \frac{\text{세로}}{\text{가로}}
+
+lost = MathTex(r"기울기 = m")  # compiles, draws only "= m"
+print(check_layout([lost]))    # [hangul_dropped] ... — check_layout notices formulas that lost their Hangul
+```
 
 Without the kit, the same template is three lines:
 
@@ -138,7 +150,7 @@ tpl.add_to_preamble(r"\IfFontExistsTF{Pretendard}{\setmainhangulfont{Pretendard}
 config.tex_template = tpl
 ```
 
-Check availability with `kpsewhich kotex.sty` and `command -v xelatex` (run automatically by `scripts/setup.sh`). In TeX Live, `kotex.sty` ships in `cjk-ko`, the XeTeX backend in `xetexko`, and the default Hangul fonts in `unfonts-core`: `tlmgr install collection-langkorean xetexko`.
+Check availability with `command -v xelatex`, `kpsewhich kotex.sty` and `kpsewhich xetexko.sty` (run automatically by `scripts/setup.sh`). In TeX Live, `kotex.sty` ships in `cjk-ko`, the XeTeX backend in `xetexko`, and the default Hangul fonts in `unfonts-core`: `tlmgr install collection-langkorean xetexko`.
 
 ---
 
@@ -157,7 +169,7 @@ Several Manim mobjects look like plain-text helpers but invoke `Tex`/`MathTex` i
 | `MathTex(r"기울기 = m")` | `MathTex` (math mode) | Crashes | **Hangul silently dropped** | `MathTex(r"\text{기울기} = m")` under kotex, or `Text` + `MathTex` |
 | `Table([["가로", "2"], ...])` | Pango `Paragraph` | Works, but needs a Korean font | Works | Pass `element_to_mobject_config={"font": KFONT}` |
 
-When any of these fails to compile, run `python3 scripts/tex_doctor.py <log>` (see `references/troubleshooting.md`).
+When any of these fails to compile, the launcher prints the `scripts/tex_doctor.py` diagnosis (see `references/troubleshooting.md`). The two rows that fail silently are caught by `check_layout([...])` (`empty_text` / `hangul_dropped`).
 
 ---
 
@@ -173,19 +185,10 @@ When any of these fails to compile, run `python3 scripts/tex_doctor.py <log>` (s
 
 ---
 
-## 6. Korean Narration TTS Pipeline (`edge-tts` + `ffmpeg`)
+## 6. Korean Narration and Subtitles
 
-Because `manim-voiceover` can hit dependency friction with Manim CE v0.20+ / PyAV, generating scene narration with `edge-tts` (free neural Korean voices) and measuring exact durations with `ffprobe` is reliable and reproducible:
+The full procedure — `edge-tts` clip + `.srt` per beat, `add_narration(self, audio=..., srt=...)` in the scene, and the current limits of `manim-voiceover` — is in `references/rendering.md`, section 8. Korean specifics:
 
-```bash
-# Install edge-tts in an isolated tool environment
-uvx edge-tts --voice ko-KR-SunHiNeural --text "직선 위 어느 두 점을 잡아도 기울기는 같습니다." --write-media audio/beat1.mp3
-# Alternative male voice: ko-KR-InJoonNeural
-
-# Inspect exact duration in seconds
-ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 audio/beat1.mp3
-```
-
-Then either:
-1. Trigger audio directly inside Manim scenes with `self.add_sound("audio/beat1.mp3")` and match `run_time + self.wait()` to the measured `ffprobe` duration (+ `0.4s` breathing pad), **or**
-2. Concatenate per-beat audio files with `ffmpeg` and mux onto `final.mp4` (see `references/rendering.md`).
+- Voices: `ko-KR-SunHiNeural` (female), `ko-KR-InJoonNeural` (male).
+- Write the narration text as natural spoken sentences; one sentence per subtitle cue reads best (the `edge-tts` default boundary).
+- Pace every beat from the narration length `add_narration` returns: animation `run_time` + `self.wait(...)` must cover it, plus a `0.4s` breathing pad (section 5 has the reading-speed numbers for captions without audio).

@@ -2,7 +2,9 @@
 
 Exercises:
 - use_korean_tex(): toolchain check + a template whose Hangul font follows the Pango font
-- Tex with Hangul and inline math; MathTex with \\text{한글} (bare Hangul in math mode would vanish)
+- Tex with Hangul and inline math; ko_mathtex() wraps bare Hangul in \\text{...} and verifies it rendered
+  (a plain MathTex would drop it without any error)
+- check_layout(): nothing off-frame, nothing overlapping, no silently empty formula
 - TEX_PANGO_SIZE_RATIO: Hangul from Tex next to Hangul from Pango Text at the same visual size
 - split_mathtex parts + TransformMatchingTex where the Korean term and the fraction bar stay in place
 - A hidden-Tex helper that needs the Korean template: Brace.get_text("한글")
@@ -42,12 +44,14 @@ if str(KIT_DIR) not in sys.path:
 
 from manim_kit import (  # noqa: E402
     DEEP_NAVY,
-    TEX_PANGO_SIZE_RATIO,
     caption_card,
+    check_layout,
+    ko_mathtex,
     korean_text,
     pick_korean_font,
     safe_fadeout,
     split_mathtex,
+    tex_font_size,
     tex_match_report,
     use_korean_tex,
 )
@@ -71,7 +75,7 @@ class KoreanTexSmokeScene(Scene):
 
         # 1. Same word from both pipelines, size-matched with the measured ratio.
         pango_word = korean_text("기울기", size=34, color=pal.primary, font=kfont)
-        tex_word = Tex("기울기", font_size=34 * TEX_PANGO_SIZE_RATIO, color=pal.accent)
+        tex_word = Tex("기울기", font_size=tex_font_size(34), color=pal.accent)
         assert glyphs(tex_word) == 3, f"expected 3 Hangul glyphs from Tex, got {glyphs(tex_word)}"
         size_ratio = tex_word.height / pango_word.height
         assert abs(size_ratio - 1.0) < 0.05, f"Tex/Pango Hangul height ratio {size_ratio:.3f} is off"
@@ -98,11 +102,15 @@ class KoreanTexSmokeScene(Scene):
         step2.set_color_by_tex("1", pal.rise_color)
         step2.set_color_by_tex("2", pal.run_color)
 
-        piecewise = MathTex(
-            r"f(x) = \begin{cases} x^2 & (x \ge 0\text{일 때}) \\ -x^2 & (x < 0\text{일 때}) \end{cases}",
+        # Bare Hangul inside math: MathTex would compile this and silently draw no Hangul at all.
+        piecewise = ko_mathtex(
+            r"f(x) = \begin{cases} x^2 & (x \ge 0일 때) \\ -x^2 & (x < 0일 때) \end{cases}",
             font_size=38,
             color=pal.muted,
         )
+        lost = MathTex(r"f(x) = \begin{cases} x^2 & (x \ge 0일 때) \\ -x^2 & (x < 0일 때) \end{cases}", font_size=38)
+        assert glyphs(piecewise) - glyphs(lost) == 4, (glyphs(piecewise), glyphs(lost))
+        assert [issue.kind for issue in check_layout([lost])] == ["hangul_dropped"]
 
         definition.next_to(pair, DOWN, buff=0.55)
         step1.next_to(definition, DOWN, buff=0.55).shift(LEFT * 2.6)
@@ -110,6 +118,11 @@ class KoreanTexSmokeScene(Scene):
         piecewise.next_to(definition, DOWN, buff=0.55).shift(RIGHT * 2.9)
 
         cap = caption_card("수식 안의 한글은 \\text{...} 안에 써야 사라지지 않습니다.", palette=pal, font=kfont)
+        check_layout(
+            [title, pair, definition, step1, step2, piecewise, cap],
+            no_overlap=[title, pair, definition, step1, piecewise, cap],
+            raise_on_issue=True,
+        )
 
         self.add_subcaption("XeLaTeX과 kotex으로 수식 안에 한글을 넣는 예시입니다.", duration=3.0)
         self.play(FadeIn(title, shift=DOWN * 0.14), run_time=0.7)
@@ -126,6 +139,7 @@ class KoreanTexSmokeScene(Scene):
         brace_label = brace.get_text("일정한 비율")
         brace_label.set_color(pal.accent)
         assert glyphs(brace_label) == 5, f"brace label lost glyphs: {glyphs(brace_label)}"
+        check_layout([brace, brace_label], no_overlap=[brace_label, cap, piecewise], raise_on_issue=True)
         self.play(GrowFromCenter(brace), FadeIn(brace_label), run_time=0.8)
         self.wait(1.4)
 
