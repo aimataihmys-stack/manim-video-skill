@@ -39,7 +39,7 @@
 - **`scripts/run_manim.sh`.** CLI 실행과 `--python-exec`가 같은 기준으로 실행 환경을 고릅니다(`import manim`이 되는 로컬 Python → 없으면 `uvx`). `MANIM_VERSION`, `MANIM_UVX`, `MANIM_RUNNER`, `MANIM_KIT_PATH`, `--which` 추가. `<skill>/lib`을 `PYTHONPATH`에 넣어 `from manim_kit import ...`가 바로 됩니다.
 - **`scripts/setup.sh`** 가 실행기를 통해 실제로 `import manim`을 확인하고 버전을 표시합니다. `dvisvgm` 점검 추가.
 - **`tests/verify_skill.py`.** 레퍼런스 파일 수 16 고정을 없애고 `SKILL.md` 목록과 실제 파일의 일치를 검사합니다. 금지 패턴 검사는 코드 블록에서 줄을 건너뛰지 않으며(주석만 제거), `SKILL.md`·`references/` 본문에서는 인라인 코드에 한해 "잘못된 예"라고 명시한 문장·표 칸만 허용합니다. 기본 실행에 키트 시험과 문서 예제 실행이 포함됩니다(`--static`으로 생략, `--snippets`로 강제, `--render`는 한글 TeX 장면도 렌더).
-- 지원 범위 표기를 "v0.20–v0.22+"에서 **v0.20.1–v0.22 (v0.22.1 검증)** 로 바꿨습니다. 0.20.0은 문서 예제 2개가 더 실패합니다.
+- 지원 범위 표기를 "v0.20–v0.22+"에서 **v0.20.1–v0.22 (v0.22.1 검증)** 로 바꿨습니다. 문서 예제를 다른 버전에서 돌린 결과: 0.20.1·0.21.0은 Pillow 13과 함께 쓸 때 이미지 관련 예제 2개(`ImageMobject`, `ZoomedScene`)만 실패하고, 0.20.0은 거기에 2개가 더 실패합니다. `references/rendering.md`의 `manim.cfg` 설명에 0.22.1 `default.cfg`의 나머지 섹션 이름을 적었습니다.
 
 ### 하위 호환
 

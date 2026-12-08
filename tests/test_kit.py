@@ -108,6 +108,16 @@ def glyph_centers(mobject) -> np.ndarray:
     return pts[np.lexsort((pts[:, 1], pts[:, 0]))]
 
 
+def same_outline(a, b) -> bool:
+    """True when the first glyphs of two mobjects have the same outline (same font and character)."""
+    def signature(mobject):
+        glyph = mobject.family_members_with_points()[0]
+        return (glyph.points - glyph.get_center()) / max(glyph.width, glyph.height)
+
+    sa, sb = signature(a), signature(b)
+    return sa.shape == sb.shape and bool(np.allclose(sa, sb, atol=2e-3))
+
+
 def inside_triangle(p, a, b, c, tol: float = 1e-9) -> bool:
     def cross(o, u, v):
         return (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0])
@@ -704,9 +714,10 @@ class KoreanTexRenderTests(unittest.TestCase):
         missing = Tex(self.WORD, tex_template=kit.korean_tex_template(font="No Such Font XYZ 123"))
         self.assertEqual(glyphs(default), 6)
         self.assertEqual(glyphs(matched), 6)
-        # A different font was really selected (kotex's default serif has different advance widths) ...
-        self.assertGreater(abs(matched.width - default.width) / default.width, 0.02)
+        # A different font was really selected: the first syllable's outline differs from kotex's default ...
+        self.assertFalse(same_outline(matched, default))
         # ... and an unknown family silently falls back to the kotex default instead of failing.
+        self.assertTrue(same_outline(missing, default))
         self.assertAlmostEqual(missing.width, default.width, places=6)
 
     def test_unguarded_missing_font_fails_which_is_why_the_guard_exists(self):

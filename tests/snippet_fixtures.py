@@ -117,7 +117,6 @@ FIXTURES: Dict[str, Callable[[Context], Any]] = {
     "new_stage": lambda ctx: VGroup(Circle(), _text("다음 단계")),
     "old_shapes": lambda ctx: VGroup(Square(), Circle()),
     "old_labels": lambda ctx: VGroup(kit.label_box("가로 2"), kit.label_box("세로 1")),
-    "old_labeled_group": lambda ctx: VGroup(Square(), kit.label_box("1배")),
     # Text and captions.
     "label": lambda ctx: _text("라벨", 24),
     "title": lambda ctx: _text("제목", 44),

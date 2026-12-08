@@ -1,4 +1,4 @@
-# Graphs, Plots, and Data Visualization (Manim CE v0.20–v0.22+)
+# Graphs, Plots, and Data Visualization (Manim CE v0.20.1–v0.22)
 
 ## Axes and NumberPlane
 

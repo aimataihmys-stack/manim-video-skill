@@ -1,4 +1,4 @@
-# Mobjects Reference (Manim CE v0.20–v0.22+)
+# Mobjects Reference (Manim CE v0.20.1–v0.22)
 
 Everything visible on screen is a `Mobject`. Vector shapes, curves, `Text`, `MarkupText`, `Tex`, and `MathTex` are all subclasses of `VMobject`. Raster images (`ImageMobject`) and invisible helpers (`ValueTracker`) are plain `Mobject`s.
 

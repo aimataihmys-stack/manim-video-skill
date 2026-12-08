@@ -1,4 +1,4 @@
-# Camera and 3D Reference (Manim CE v0.20–v0.22+)
+# Camera and 3D Reference (Manim CE v0.20.1–v0.22)
 
 ## 1. `MovingCameraScene` (2D Pan & Zoom)
 

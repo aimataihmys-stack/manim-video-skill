@@ -1,4 +1,4 @@
-# Decorations and Visual Polish (Manim CE v0.20–v0.22+)
+# Decorations and Visual Polish (Manim CE v0.20.1–v0.22)
 
 Decorations highlight, annotate, and frame content. Follow a strict **Appear → Hold → Disappear** lifecycle so finished annotations never turn into visual clutter.
 

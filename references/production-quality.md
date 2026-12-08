@@ -1,4 +1,4 @@
-# Production Quality Checklist (Manim CE v0.20–v0.22+)
+# Production Quality Checklist (Manim CE v0.20.1–v0.22)
 
 Standards and concrete gates to guarantee crisp, readable, clutter-free videos.
 

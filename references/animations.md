@@ -1,4 +1,4 @@
-# Animations Reference (Manim CE v0.20–v0.22+)
+# Animations Reference (Manim CE v0.20.1–v0.22)
 
 An animation is an object passed to `self.play()`, not an immediate mutation. Always specify `run_time` explicitly for meaningful beats.
 

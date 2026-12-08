@@ -1,4 +1,4 @@
-# Troubleshooting Reference (Manim CE v0.20–v0.22+)
+# Troubleshooting Reference (Manim CE v0.20.1–v0.22)
 
 ## 1. Korean / CJK & LaTeX Errors
 
@@ -94,7 +94,7 @@ self.play(FadeOut(Group(*self.mobjects)))
 
 ---
 
-## 3. Common Manim CE v0.20–v0.22+ API Crashes
+## 3. Common Manim CE v0.20.1–v0.22 API Crashes
 
 | Error Message | Cause | Verified CE Fix |
 |---------------|-------|-----------------|

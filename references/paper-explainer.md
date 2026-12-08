@@ -1,4 +1,4 @@
-# Paper Explainer Workflow (Manim CE v0.20–v0.22+)
+# Paper Explainer Workflow (Manim CE v0.20.1–v0.22)
 
 How to turn a research paper into a focused animated explainer (not a narrated slide dump).
 

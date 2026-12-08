@@ -62,7 +62,7 @@ manim -ql --disable_caching script.py Scene1
 
 ## 3. `manim.cfg` Project Configuration (Correct CE Section!)
 
-In Manim CE v0.20–v0.22+, **all** render/CLI options (`quality`, `background_color`, `media_dir`, `preview`, `tex_template`) live under **`[CLI]`**. `[renderer]` and `[tex]` sections do not exist (keys placed there are silently ignored!).
+In Manim CE v0.20.1–v0.22, the render/CLI options (`quality`, `background_color`, `media_dir`, `preview`, `tex_template`) live under **`[CLI]`**. `[renderer]` and `[tex]` sections do not exist (keys placed there are silently ignored!). The only other sections in v0.22.1's `default.cfg` are `[CLI_CTX]`, `[logger]`, `[video_encoder]` (with `[video_encoder.options]`), `[media]`, and `[jupyter]`.
 
 ```ini
 [CLI]

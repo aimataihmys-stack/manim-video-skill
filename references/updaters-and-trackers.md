@@ -1,4 +1,4 @@
-# Updaters and Value Trackers (Manim CE v0.20–v0.22+)
+# Updaters and Value Trackers (Manim CE v0.20.1–v0.22)
 
 Updaters declare continuous frame-by-frame relationships once instead of manually repositioning dependent mobjects before every `self.play()`.
 
