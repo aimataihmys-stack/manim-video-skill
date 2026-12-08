@@ -7,7 +7,7 @@
 ### 고친 결함
 
 - **한글 자막·카드 교체 권장이 문서마다 달랐습니다.** `references/korean-and-typography.md`, `SKILL.md`, `references/animations.md`, `references/production-quality.md`가 `ReplacementTransform`을 권했는데, 서로 다른 한글 문장 사이에서는 글리프 윤곽을 보간하느라 중간 프레임의 획이 뭉개집니다(720p, 1.2초 교체의 가운데 프레임에서 확인). 문장·카드 교체는 `FadeTransform`(또는 `FadeOut` + `FadeIn`)으로 통일하고, `ReplacementTransform`은 같은 구조끼리(같은 글자의 이동·스타일 변경, 짧은 기호, 도형)로 구분했습니다. `examples/smoke_korean_math.py`의 자막·카드 교체 3곳도 `FadeTransform`으로 바꿨습니다.
-- **`references/equations.md` 규칙 6("나눠도 배치는 그대로")에 예외가 있었습니다.** 수식 악센트(`\bar`, `\hat`, `\vec`, `\tilde`, `\dot`)의 밑 글자를 따로 조각내거나 isolate하면 TeX이 기울임 보정을 하지 않아 악센트가 옆으로 밀립니다(`font_size=48`에서 `\bar{\psi}`의 막대 0.055, `\hat{f}`의 모자 0.07). 분수·근호·지수·`\overline`은 그대로입니다. 규칙에 예외를 적고, 같은 문서의 `tex_to_color_map` 예제는 `\bar{\psi}`를 통째로 키로 주도록 고쳤습니다.
+- **`references/equations.md` 규칙 6("나눠도 배치는 그대로")에 예외가 있었습니다.** 수식 악센트(`\bar`, `\hat`, `\vec`, `\tilde`, `\dot`)의 밑 글자를 따로 조각내거나 isolate하면 TeX이 기울임 보정을 하지 않아 악센트가 옆으로 밀릴 수 있습니다(`font_size=48`에서 `\bar{\psi}`의 막대 0.055, `\hat{f}`의 모자 0.07, `\vec{a}`는 0). 분수·근호·지수·`\overline`은 그대로입니다. 규칙에 예외를 적고, 같은 문서의 `tex_to_color_map` 예제는 `\bar{\psi}`를 통째로 키로 주도록 고쳤습니다.
 - `references/korean-and-typography.md`: `tex_font_size`를 쓰는 문장에 import가 있는 실행 예제를 붙였습니다.
 
 ### 추가
