@@ -22,7 +22,8 @@ Rules measured on Manim CE v0.22.1 (identical on v0.20.1 and v0.21.0):
 3. **Text between groups is a part of its own, spaces included** (`" + "`, not `"+"`). A lone space between two groups becomes an empty `" "` part.
 4. **`substrings_to_isolate` and `tex_to_color_map` add no parts.** They only tag glyphs so they can be colored.
 5. **`set_color_by_tex(tex, color)` is an exact match** against a whole part's `tex_string` or an isolated substring. A near miss colors nothing and raises nothing.
-6. **Splitting never changes the layout.** The whole expression is compiled once; glyph positions are identical to the unsplit formula.
+6. **Splitting does not change the layout — except under a math accent.** The whole expression is compiled once; glyph positions are identical to the unsplit formula (fractions, roots, exponents, `\overline` included). The exception: when the base of `\bar`, `\hat`, `\vec`, `\tilde` or `\dot` becomes a part of its own or an isolated substring, TeX no longer sees a single character under the accent and drops its slant correction, so the accent shifts sideways (the bar of `\bar{\psi}` by 0.055 units, the hat of `\hat{f}` by 0.07, at `font_size=48`). Keep an accented symbol whole: `r"\bar{\psi}"` as one part or one key.
+7. **Repeated keys are all matched, in order of appearance.** When the same `tex_string` occurs several times in a formula, `TransformMatchingTex` matches every occurrence — none of them takes the mismatch path, with or without `transform_mismatches=True`. Which occurrence goes where is decided by position, not by meaning (table below).
 
 | You write | Top-level parts (`[p.tex_string for p in eq]`) |
 |---|---|
@@ -36,6 +37,17 @@ Rules measured on Manim CE v0.22.1 (identical on v0.20.1 and v0.21.0):
 | `MathTex(r"a^2+b^2=c^2", substrings_to_isolate=["a", "b", "c"])` | one part (colorable, not indexable) |
 
 (`␣` marks a space that is part of the `tex_string`.)
+
+How repeated keys travel (rule 7), measured on v0.22.1 by tracking each part through the animation (`tests/test_kit.py` pins the same on v0.20.1 and v0.21.0):
+
+| Occurrences of one key, source → target | What `TransformMatchingTex` does |
+|---|---|
+| 2 → 2 | 1st moves to the 1st, 2nd to the 2nd — in order of appearance, crossing other terms if it has to |
+| 1 → 3 | the one part moves to the 1st; two invisible copies of it fade in while flying to the 2nd and 3rd |
+| 3 → 1 | the 1st moves to the one target; the 2nd and 3rd fly there as well and fade out on the way |
+| 2 → 3 | the 1st moves to the 1st and, as a fading-in copy, to the 2nd; the 2nd moves to the 3rd |
+
+To send one particular occurrence to a particular place, give it a key of its own on both sides: `"{a}"` renders exactly like `"a"` but only matches `"{a}"`. `tex_match_report(src, dst)` lists the repeated keys with their counts.
 
 ### 1. Separate Arguments (Most Predictable — Parts Equal the Arguments)
 
@@ -83,14 +95,20 @@ Write `{{a^2}}` without inner spaces (`{{ a^2 }}` makes the key `" a^2 "`), and 
 lagrangian = MathTex(
     r"\mathcal{L} = \bar{\psi}(i \gamma^\mu D_\mu - m)\psi - \tfrac{1}{4}F_{\mu\nu}F^{\mu\nu}",
     substrings_to_isolate=[r"D_\mu", r"\gamma^\mu"],
-    tex_to_color_map={r"\psi": BLUE, r"F_{\mu\nu}": YELLOW},
+    # "\bar{\psi}" is a key of its own so that the bar keeps its place (rule 6)
+    tex_to_color_map={r"\bar{\psi}": BLUE, r"\psi": BLUE, r"F_{\mu\nu}": YELLOW},
 )
 lagrangian.set_color_by_tex(r"D_\mu", RED)  # exact isolated substring
 ```
 
 `len(lagrangian) == 1`: every occurrence is colored, but `lagrangian[1]`, `index_labels(lagrangian)` and `TransformMatchingTex` cannot address the isolated pieces. Use method 1 or 2 when a term must move or be indexed.
 
-> **Trap:** the keys match plain text, so a short key also matches inside a control word. `substrings_to_isolate=["a"]` on `\frac{a}{b}` cuts `\frac` into `\fr` + `a` + `c` (`Undefined control sequence`); `"g"` does the same to `\right`. Keep keys long enough to be unique, or split with method 1 or 2.
+> **Trap: the keys are plain substrings, so they also match inside command names.** Two outcomes, both measured on v0.22.1:
+>
+> - *LaTeX error.* `substrings_to_isolate=["a"]` on `\frac{a}{b}` cuts `\frac` into `\fr` + `a` + `c` (`Undefined control sequence`); `"g"` does the same to `\right`, `"t"` to `\text`.
+> - *A different formula, no error.* A key that is the beginning of a longer command splits that command: `tex_to_color_map={r"\in": RED}` turns `\infty` into `\in` + `fty` (rendered "∈fty"), `r"\le"` breaks `\left(`, `r"\sin"` breaks `\sinh`, `r"\cdot"` breaks `\cdots`.
+>
+> **Separate parts do not protect you:** `split_mathtex("x", "=", r"\frac{", "b", "}{", "a", "}", tex_to_color_map={"a": RED})` looks safe because `a` is its own part, yet the key is applied to every part and cuts the `\frac{` piece. `split_mathtex` and `ko_mathtex` refuse such a key before LaTeX runs (`isolation_cuts(tex, keys)` is the check; `tests/verify_skill.py` applies it to the examples in the docs). When the terms are already parts, color them with `color_mathtex(eq, {"a": RED})`, which only touches whole parts. With plain `MathTex`, keep keys long enough to be unique.
 
 > **ManimGL warning (do not use in Manim CE):** `t2c=...` on `MathTex` and `matched_keys=...` on `TransformMatchingTex` are ManimGL-only and raise `TypeError`. Use `tex_to_color_map=...` and `key_map=...` + `transform_mismatches=True` (or `fade_transform_mismatches=True`).
 
@@ -111,6 +129,8 @@ eq = split_mathtex(r"E", r"=", r"m", r"c^2")
 # color_mathtex = set_color_by_tex that raises when a key matches nothing
 color_mathtex(eq, {"E": BLUE, "m": RED, "c^2": GREEN})
 ```
+
+`tex_match_report` also prints `repeated keys (source -> target occurrences)` when a key occurs more than once (rule 7).
 
 ---
 
@@ -145,15 +165,23 @@ eq.set_color_by_tex("c^2", GREEN)
 
 ## Multi-Step Derivation Pattern
 
-Give every term that must travel between lines its own part, with the same `tex_string` on each line:
+Give every term that must travel between lines its own part, with the same `tex_string` on each line. **Split first, then color the parts with `color_mathtex`** — not with `tex_to_color_map`, whose keys are plain substrings (`a` and `c` would also match inside `\frac`):
 
 ```python
-kw = dict(font_size=56, tex_to_color_map={"A": BLUE, "B": TEAL, "C": GREEN})
+from manim_kit import color_mathtex, split_mathtex
+
+COLORS = {"a": BLUE, "b": TEAL, "c": GREEN}
+
+
+def line(*parts):
+    # one shared color map for every line; missing_ok skips terms a line does not have
+    return color_mathtex(split_mathtex(*parts, font_size=52), COLORS, missing_ok=True)
+
+
 lines = [
-    MathTex("A", "^2", "+", "B", "^2", "=", "C", "^2", **kw),
-    MathTex("A", "^2", "=", "C", "^2", "-", "B", "^2", **kw),
-    MathTex("A", "^2", "=", "(", "C", "+", "B", ")", "(", "C", "-", "B", ")", **kw),
-    MathTex("A", "=", r"\sqrt{", "(", "C", "+", "B", ")", "(", "C", "-", "B", ")", "}", **kw),
+    line("a", "x", "^2", "+", "b", "x", "+", "c", "=", "0"),
+    line("x", "^2", "+", r"\frac{", "b", "}{", "a", "}", "x", "+", r"\frac{", "c", "}{", "a", "}", "=", "0"),
+    line("x", "^2", "+", r"\frac{", "b", "}{", "a", "}", "x", "=", "-", r"\frac{", "c", "}{", "a", "}"),
 ]
 
 self.play(Write(lines[0]), run_time=1.5)
@@ -162,6 +190,8 @@ for prev, nxt in zip(lines, lines[1:]):
     self.play(TransformMatchingTex(prev, nxt, transform_mismatches=True, path_arc=PI / 4), run_time=1.5)
     self.wait(1.4)
 ```
+
+In these lines `x`, `+`, `a`, `\frac{`, `}{` and `}` occur more than once, so rule 7 applies: occurrences are paired in order. From the first line to the second, the single `a` serves both denominators (it moves to the first, a copy fades in at the second); from the second to the third, the two fractions keep their order (first to first, second to second). If a step needs a particular occurrence to go somewhere else, write that occurrence as `"{a}"` on both lines.
 
 Or keep history visible above by dimming and morphing a copy:
 
@@ -255,6 +285,7 @@ eq = ko_mathtex(r"기울기", "=", r"\frac{", "세로", "}{", "가로", "}")  # 
 cases = ko_mathtex(r"f(x) = \begin{cases} x^2 & (x \ge 0일 때) \\ -x^2 & (x < 0일 때) \end{cases}")
 ```
 
+- **Keys after `ko_mathtex` are the wrapped strings.** The argument `"세로"` becomes the part `\text{세로}`; use that string — `wrap_hangul_in_text("세로")` returns it — as the key for `color_mathtex`, `set_color_by_tex`, `key_map` and when comparing parts. Hangul that was already inside `\text{...}` is left as written.
 - `use_korean_tex()` raises a clear error if `xelatex`, `kotex.sty` or `xetexko.sty` is missing; `use_korean_tex(required=False)` returns `False` instead so the scene can fall back to `VGroup(Text(...), MathTex(...))`.
 - Details, font matching, and the hidden-`Tex` traps: `references/korean-and-typography.md`.
 

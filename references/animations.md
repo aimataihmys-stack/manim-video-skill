@@ -24,7 +24,7 @@ self.play(Uncreate(circle))
 self.play(ShrinkToCenter(group))
 ```
 
-> **Korean / CJK rule:** Use `FadeIn`, `GrowFromCenter`, or `ReplacementTransform` for Hangul text blocks instead of `Write()` to avoid brief split-jamo frames.
+> **Korean / CJK rule:** Bring Hangul text in with `FadeIn` or `GrowFromCenter` instead of `Write()` (split-jamo frames), and swap one sentence for another with `FadeTransform` — `ReplacementTransform` between different Korean sentences smears the strokes mid-way (`references/korean-and-typography.md`).
 
 ---
 
@@ -37,7 +37,8 @@ self.play(Transform(circle, square))
 # ReplacementTransform removes A and places B on screen (usually preferred)
 self.play(ReplacementTransform(circle, square))
 
-# FadeTransform cross-fades cleanly between dissimilar shapes (avoids ugly blob warping)
+# FadeTransform cross-fades cleanly between dissimilar shapes and between different sentences
+# (Korean captions, cards) — no blob warping, no smeared strokes
 self.play(FadeTransform(circle, square))
 self.play(FadeTransformPieces(group1, group2))
 

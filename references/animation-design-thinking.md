@@ -34,7 +34,7 @@ Every sentence defines order, duration, and what must appear on screen at that i
 
 | Visual Need | Recommended Manim Approach |
 |-------------|----------------------------|
-| Korean headline / caption / card | `FadeIn(..., shift=...)`, `GrowFromCenter`, `ReplacementTransform` (avoid `Write`) |
+| Korean headline / caption / card | `FadeIn(..., shift=...)`, `GrowFromCenter`; swap sentences with `FadeTransform` (avoid `Write`, and `ReplacementTransform` between different Korean sentences) |
 | Geometric line / curve / polygon | `Create`, `GrowArrow`, `DrawBorderThenFill` |
 | Formula entry & algebraic step | `Write(MathTex)`, `TransformMatchingTex` (terms split into separate arguments or `{{...}}` groups) |
 | Dissimilar shape swap | `FadeTransform` (cleaner than morphing blobs with `Transform`) |

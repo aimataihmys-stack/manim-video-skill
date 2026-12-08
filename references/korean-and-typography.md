@@ -66,8 +66,8 @@ Avoid `Write()` on Korean headlines and body copy. `Write()` traces individual S
 title = Text("직선의 기울기는 왜 일정할까?", font=KFONT, font_size=44, weight=BOLD)
 self.play(FadeIn(title, shift=DOWN * 0.15), run_time=1.2)
 
-# GOOD: replacing captions or cards
-self.play(ReplacementTransform(old_cap, new_cap), run_time=0.7)
+# GOOD: replacing a caption or card by a different sentence — cross-fade it
+self.play(FadeTransform(old_cap, new_cap), run_time=0.7)
 
 # GOOD: emphasis without jamo splitting
 self.play(GrowFromCenter(badge), run_time=0.8)
@@ -75,6 +75,8 @@ self.play(Indicate(key_word, color=YELLOW, scale_factor=1.08), run_time=1.0)
 ```
 
 Reserve `Write()` for `MathTex` formulas and short Latin symbols.
+
+**Swap sentences with `FadeTransform`, not `ReplacementTransform`.** `ReplacementTransform` (and `Transform`) interpolates the outlines of the old glyphs into the new ones. Between two different Korean sentences those outlines have nothing in common, and the middle of the animation is an unreadable smear of strokes (seen at 720p in the middle frame of a 1.2 s caption swap; with `FadeTransform`, `FadeTransform(..., stretch=False)` or `FadeOut` + `FadeIn` the same frame shows the two sentences cross-fading, every glyph intact). Keep `ReplacementTransform` for targets with the same structure: the same text moved or restyled, one short symbol turning into another, geometry.
 
 ---
 
@@ -126,7 +128,17 @@ else:
     label = VGroup(korean_text("기울기", size=28), MathTex("m", font_size=36)).arrange(RIGHT, buff=0.2)
 ```
 
-- **Size match.** At the same `font_size` and the same family, Pango `Text` is about `1.34×` larger than kotex `Tex`. The ratio `1.338` (exported as `TEX_PANGO_SIZE_RATIO`) was **measured on one Mac** (Manim CE 0.22.1, TeX Live 2026; Pretendard, Apple SD Gothic Neo and AppleGothic gave 1.338–1.343) — treat it as a starting value on other systems. For Hangul that must look the same size in both pipelines, use `Tex(..., font_size=tex_font_size(28))` next to `Text(..., font_size=28)`.
+- **Size match.** At the same `font_size` and the same family, Pango `Text` is about `1.34×` larger than kotex `Tex`. The ratio `1.338` (exported as `TEX_PANGO_SIZE_RATIO`) was **measured on one Mac** (Manim CE 0.22.1, TeX Live 2026; Pretendard, Apple SD Gothic Neo and AppleGothic gave 1.338–1.343) — treat it as a starting value on other systems. For Hangul that must look the same size in both pipelines, use `Tex(..., font_size=tex_font_size(28))` next to `Text(..., font_size=28)`:
+
+<!-- snippet: korean-tex -->
+```python
+from manim_kit import korean_text, tex_font_size, use_korean_tex
+
+use_korean_tex()
+pango_word = korean_text("기울기", size=28)
+tex_word = Tex("기울기", font_size=tex_font_size(28))  # 28 * TEX_PANGO_SIZE_RATIO: same height as the Pango word
+row = VGroup(pango_word, tex_word).arrange(RIGHT, buff=0.6)
+```
 - **Math mode drops bare Hangul.** kotex typesets Hangul only in text mode. `MathTex(r"기울기 = m")` and `Tex(r"$기울기$")` compile without error and render **no Hangul glyphs at all**. Inside math, always write `\text{기울기}` — or build the formula with `ko_mathtex(...)`, which wraps every math-mode Hangul run in `\text{...}` and raises `HangulDroppedError` if it still did not render:
 
 <!-- snippet: korean-tex -->

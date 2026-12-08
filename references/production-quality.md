@@ -19,7 +19,7 @@ Standards and concrete gates to guarantee crisp, readable, clutter-free videos.
 ### Overlap & Ghost-Layer Prevention
 ```python
 # RULE 1: Fade out old labels/caption cards before drawing new ones at the same zone
-self.play(ReplacementTransform(cap1, cap2), run_time=0.6)
+self.play(FadeTransform(cap1, cap2), run_time=0.6)  # cross-fade; ReplacementTransform smears different sentences
 
 # RULE 2: NEVER leave dimmed label boxes behind as "ghost" text layers!
 # Keep only unlabeled geometry shapes at low opacity if visual reference is needed.
@@ -49,6 +49,33 @@ assert issues == [], issues  # or: check_layout(..., raise_on_issue=True)
 ```
 
 Choose the targets yourself — titles, cards, labels, captions. A `NumberPlane` or a background that is meant to reach the frame edge is not a target (`check_layout(self, ignore=[plane])` checks every other top-level mobject). The check sees bounding boxes only; overlapping strokes inside a group, ghost layers and bad contrast still need the contact sheet.
+
+The contract in full:
+
+| Argument | Default | Meaning |
+|----------|---------|---------|
+| `targets` | — | Mobjects checked against the frame and for empty text: a list, one mobject, or a `Scene` (all top-level mobjects) |
+| `margin` | `margin=0.25` | Required clearance from each frame edge in Manim units; crossing the edge is `off_frame`, being closer than this is `margin` |
+| `no_overlap` | `None` | Mobjects whose bounding boxes must not intersect one another; each entry counts as **one box** |
+| `overlap_tolerance` | `0.02` | Overlaps smaller than this in either direction are ignored (touching boxes pass) |
+| `check_text` | `True` | Also look inside the targets for text that drew nothing, lost Hangul, missing-glyph boxes |
+| `ignore` | `()` | Mobjects to leave out when `targets` is a `Scene` |
+| `raise_on_issue` | `False` | Raise `LayoutError` listing the issues instead of returning them |
+
+It returns a list of `LayoutIssue`. Each has `kind` (`"off_frame"`, `"margin"`, `"overlap"`, `"empty_text"`, `"hangul_dropped"`, `"tofu"`), `message` (readable text naming the mobjects) and `mobjects` (the mobjects involved); `str(issue)` is `"[kind] message"`.
+
+**A group is one box.** A card or badge is rightly one entry. A group of separate labels is not: `plane.coordinate_labels` is one group per axis, so `*plane.coordinate_labels` passes two wide boxes and every label lying between two tick numbers is reported as overlapping (the message then says that only the group's bounding box overlaps). Pass the labels themselves with `unpack_groups(*groups, levels=1)`, which opens plain groups only — a `Text`, a formula, a number or a shape stays whole however large `levels` is (a card or badge is a plain group of box + text, so do not unpack that far):
+
+```python
+from manim_kit import check_layout, label_box, make_math_plane, unpack_groups
+
+plane = make_math_plane()
+plane.add_coordinates([1, 2, 4, 6], [1, 3])
+tick_numbers = unpack_groups(plane.coordinate_labels, levels=2)  # per-axis group -> the numbers
+root = label_box("x = 3", size=14).next_to(plane.c2p(3, 0), DOWN, buff=0.12)
+
+check_layout([root], no_overlap=[root, *tick_numbers], raise_on_issue=True)
+```
 
 ### Minimum Font Size & Density
 - Floor: `font_size >= 18` everywhere; prefer `22–28` for Korean captions and card body lines.
@@ -81,7 +108,7 @@ Bottom caption zone: y ∈ [-6.6, -5.1]  (clear of Shorts/Reels UI buttons)
 
 ## 4. Animation, Tempo & Data Visualization Quality
 
-- **Korean reveal rule**: Use `FadeIn(..., shift=...)`, `GrowFromCenter`, or `ReplacementTransform` for Hangul text (never `Write()` on Korean titles).
+- **Korean reveal rule**: Use `FadeIn(..., shift=...)` or `GrowFromCenter` to bring Hangul text in, and `FadeTransform` to swap one sentence or card for another (never `Write()` on Korean titles; `ReplacementTransform` only between text of the same structure).
 - **Tempo curve**: Slow (hook/setup) → Medium (guided build) → Crisp/energetic (pattern confirmation) → Slow (takeaway + `3–6s` hold).
 - **Clean scene transitions**: `self.play(FadeOut(Group(*self.mobjects)), run_time=0.6)` + `self.wait(0.3)`.
 - **Color meaning invariance**: Once a color represents a concept (e.g., horizontal run = orange, vertical rise = green), keep it identical across every scene.

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -363,6 +364,96 @@ class ReviewedRepoFactsTests(unittest.TestCase):
             source = (REPO_ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("mkdtemp(", source, rel)
             self.assertRegex(source, r"atexit\.register\(shutil\.rmtree", rel)
+
+
+class E2EFindingsTests(TreeCase):
+    """Findings of the end-to-end trial on 7fafecb (a video made from the docs alone)."""
+
+    def read(self, rel: str) -> str:
+        return (REPO_ROOT / rel).read_text(encoding="utf-8")
+
+    def test_isolation_key_that_cuts_a_command_is_flagged_before_latex_runs(self):
+        # E2E #1: keys are plain substrings; "a" also matches inside \frac even when the parts are already separate.
+        bad = [
+            'eq = MathTex(r"\\frac{a}{b}", substrings_to_isolate=["a"])',
+            'eq = split_mathtex("x", "=", r"\\frac{", "b", "}{", "a", "}", tex_to_color_map={"a": RED, "b": BLUE})',
+            'eq = MathTex(r"\\left( g \\right)", tex_to_color_map={"g": RED})',
+            'eq = MathTex(r"\\text{if } t > 0", substrings_to_isolate=["t"])',
+            'eq = MathTex(r"x \\in A, n \\to \\infty", tex_to_color_map={r"\\in": RED})',
+            'eq = MathTex(r"a \\, b, c", substrings_to_isolate=[","])',
+        ]
+        for line in bad:
+            with self.subTest(line=line):
+                errors, _, _ = self.blocks(f"{FENCE}python\n{line}\n{FENCE}\n")
+                self.assertTrue(errors and all("cuts the command" in e for e in errors), (line, errors))
+            self.tearDown()
+            self.setUp()
+        good = "\n".join(
+            [
+                'a = MathTex(r"\\mathcal{L} = \\bar{\\psi} D_\\mu \\psi", substrings_to_isolate=[r"D_\\mu"], tex_to_color_map={r"\\psi": BLUE})',
+                'b = MathTex(r"\\nabla L = -\\frac{\\partial L}{\\partial w}", substrings_to_isolate=[r"\\nabla", r"\\partial"])',
+                'c = split_mathtex("A", "=", r"\\sqrt{", "C", "}", tex_to_color_map={"A": RED, "C": GREEN})',
+                'd = MathTex(r"\\frac{Q K^T}{\\sqrt{d_k}}", substrings_to_isolate=["Q", "K"])',
+                'e = MathTex(r"a^2 + b^2 = c^2", substrings_to_isolate=["a", "b", "c"])',
+                'f = MathTex(r"x \\\\ frac", substrings_to_isolate=["a"])',
+            ]
+        )
+        errors, _, _ = self.blocks(f"{FENCE}python\n{good}\n{FENCE}\n")
+        self.assertEqual(errors, [])
+
+    def test_isolation_cuts_function(self):
+        cuts = doc_snippets.isolation_cuts
+        self.assertEqual(cuts(r"\frac{a}{b}", ["a"]), [("a", r"\frac")])
+        self.assertEqual(cuts(r"\frac{", ["a", "b", "c"]), [("a", r"\frac"), ("c", r"\frac")])  # every occurrence, in order
+        self.assertEqual(cuts(r"\left( g \right)", ["g"]), [("g", r"\right")])
+        self.assertEqual(cuts(r"\psi + \psix", [r"\psi"]), [(r"\psi", r"\psix")])  # a prefix of a longer command
+        self.assertEqual(cuts(r"\bar{\psi} D_\mu", [r"\psi", r"D_\mu"]), [])
+        self.assertEqual(cuts(r"a^2 + b^2", ["a", "b"]), [])
+        self.assertEqual(cuts(r"x \in A, n \to \infty", [r"\in"]), [(r"\in", r"\infty")])  # compiles, draws "∈fty"
+        self.assertEqual(cuts(r"a \, b, c", [","]), [(",", r"\,")])  # control symbols are commands too
+        self.assertEqual(cuts(r"50\% + \%", [r"\%"]), [])
+        self.assertEqual(cuts(r"x \\ frac", ["a"]), [])  # a TeX line break followed by the plain letters "frac"
+        self.assertEqual(cuts(r"\frac{a}{b}", [r"\frac{a}", "a"]), [])  # a longer key that starts earlier covers the command
+        self.assertEqual(cuts(r"\frac{a}{b}", []), [])
+
+    def test_korean_sentence_swaps_are_cross_fades(self):
+        # E2E #3: ReplacementTransform between two different Korean sentences smears the strokes mid-way.
+        typography = self.read("references/korean-and-typography.md")
+        self.assertNotIn("ReplacementTransform(old_cap, new_cap)", typography)
+        self.assertIn("FadeTransform(old_cap, new_cap)", typography)
+        quality = self.read("references/production-quality.md")
+        self.assertNotIn("ReplacementTransform(cap1, cap2)", quality)
+        self.assertIn("FadeTransform(cap1, cap2)", quality)
+        example = self.read("examples/smoke_korean_math.py")
+        self.assertNotRegex(example, r"ReplacementTransform\((cap|card)")
+        self.assertRegex(example, r"FadeTransform\(cap")
+        self.assertRegex(example, r"FadeTransform\(card")
+        for rel in ("SKILL.md", "references/animations.md", "references/animation-design-thinking.md"):
+            text = self.read(rel)
+            for line in text.splitlines():
+                if "ReplacementTransform" in line and ("Korean" in line or "Hangul" in line):
+                    self.assertIn("FadeTransform", line, f"{rel}: {line[:120]}")
+
+    def test_check_layout_contract_is_documented(self):
+        # E2E #4: default margin, LayoutIssue fields, and that a group is judged by its whole bounding box.
+        quality = self.read("references/production-quality.md")
+        for needle in ("margin=0.25", "`kind`", "`message`", "`mobjects`", "unpack_groups", "coordinate_labels"):
+            self.assertIn(needle, quality)
+        self.assertIn("unpack_groups", self.read("SKILL.md"))
+
+    def test_tex_font_size_and_ko_mathtex_keys_are_documented(self):
+        # E2E #5
+        self.assertIn("tex_font_size", self.read("SKILL.md"))
+        typography_blocks = [b.code for b in doc_snippets.extract_blocks(REPO_ROOT / "references" / "korean-and-typography.md") if b.lang == "python"]
+        self.assertTrue(any(re.search(r"from manim_kit import[^\n]*tex_font_size", code) and "tex_font_size(" in code for code in typography_blocks))
+        equations = self.read("references/equations.md")
+        self.assertIn("wrap_hangul_in_text", equations)
+
+    def test_duplicate_key_matching_is_documented_as_measured(self):
+        # E2E #2: the rule must say what Manim does (pair in order, nothing goes to the mismatch path).
+        equations = self.read("references/equations.md")
+        self.assertIn("in order of appearance", equations)
+        self.assertIn("repeated", equations)
 
 
 class TexDoctorTests(unittest.TestCase):

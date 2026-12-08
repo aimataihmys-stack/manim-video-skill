@@ -28,6 +28,7 @@ Provides
 - MathTex helpers that respect the v0.20.1+ splitting rules (``split_mathtex``,
   ``color_mathtex``, ``tex_match_report``, ``lint_double_braces``)
 - ``check_layout``: off-frame / margin / overlap / empty-text checks to call inside a scene
+  (``unpack_groups`` turns a group of labels into the labels themselves)
 - ``read_srt`` / ``add_narration``: put a narration clip and its subtitles on the timeline
 - Classroom UI mobjects (``caption_card``, ``info_card``, ``label_box``, ``korean_bullet_list``)
 - Coordinate-geometry helpers (``make_math_plane``, ``clip_x_for_card``,
@@ -118,6 +119,7 @@ __all__ = [
     "MathTexSplitError",
     "TexMatchReport",
     "lint_double_braces",
+    "isolation_cuts",
     "mathtex_parts",
     "assert_mathtex_parts",
     "split_mathtex",
@@ -138,6 +140,7 @@ __all__ = [
     "LayoutIssue",
     "LayoutError",
     "check_layout",
+    "unpack_groups",
     "SrtCue",
     "read_srt",
     "add_narration",
@@ -646,6 +649,10 @@ def ko_mathtex(*tex_strings: str, check: bool = True, **kwargs) -> MathTex:
     group is tagged (as an isolated substring, which adds no parts) and
     ``HangulDroppedError`` is raised if a group rendered fewer glyphs than it has Hangul
     characters — the silent failure of a template without kotex or of a missing font.
+
+    The parts carry the wrapped strings: the argument ``"세로"`` becomes the part
+    ``r"\text{세로}"``, and that is the key for ``color_mathtex``, ``set_color_by_tex`` and
+    ``TransformMatchingTex`` (``wrap_hangul_in_text("세로")`` gives it).
     """
     wrapped = [wrap_hangul_in_text(s) if isinstance(s, str) else s for s in tex_strings]
     groups = _unique(g for s in wrapped if isinstance(s, str) for g in _hangul_text_groups(s))
@@ -657,6 +664,7 @@ def ko_mathtex(*tex_strings: str, check: bool = True, **kwargs) -> MathTex:
                 "typeset it. Call use_korean_tex() first (or pass tex_template=korean_tex_template()), "
                 "or keep the Korean part in a Pango Text next to the MathTex."
             )
+    _refuse_isolation_cuts([s for s in wrapped if isinstance(s, str)], kwargs)
     if check and groups:
         isolate = list(kwargs.pop("substrings_to_isolate", None) or [])
         kwargs["substrings_to_isolate"] = isolate + [g for g in groups if g not in isolate]
@@ -765,6 +773,75 @@ def lint_double_braces(tex: str) -> list[str]:
     return problems
 
 
+def _control_sequences(tex: str) -> list[tuple[int, int, str]]:
+    r"""(start, end, text) of every command: control words (``\frac``) and control symbols (``\,``, ``\\``)."""
+    spans: list[tuple[int, int, str]] = []
+    i, n = 0, len(tex)
+    while i < n:
+        if tex[i] != "\\":
+            i += 1
+            continue
+        m = re.match(r"\\[A-Za-z@]+", tex[i:])
+        end = i + m.end() if m else min(i + 2, n)
+        spans.append((i, end, tex[i:end]))
+        i = end
+    return spans
+
+
+def isolation_cuts(tex: str, keys: Iterable[str]) -> list[tuple[str, str]]:
+    r"""``(key, command)`` pairs for isolation keys that would cut a command in ``tex``.
+
+    ``substrings_to_isolate`` and ``tex_to_color_map`` keys are plain substrings: Manim wraps
+    every occurrence, including the ``a`` inside ``\frac``, the ``t`` inside ``\text`` or the
+    comma of ``\,``, and the formula then fails to compile. A key that is the start of a longer
+    command is worse: ``\in`` splits ``\infty`` into ``\in`` + ``fty``, which compiles and draws
+    a different formula. This walks the string the way Manim does (earliest match first, the
+    longer key on a tie) and reports the matches whose edge falls inside a command.
+
+    An empty list means no command is cut. It does not vouch for keys that separate a command
+    from its arguments (``\frac{a}`` as a key), which fail to compile as well.
+    """
+    keys = [key for key in keys if key]
+    words = _control_sequences(tex)
+    found: list[tuple[str, str]] = []
+    position = 0
+    while keys and position < len(tex):
+        best: tuple[int, str] | None = None
+        for key in keys:
+            index = tex.find(key, position)
+            if index >= 0 and (best is None or index < best[0] or (index == best[0] and len(key) > len(best[1]))):
+                best = (index, key)
+        if best is None:
+            break
+        start, key = best
+        end = start + len(key)
+        for word_start, word_end, word in words:
+            if word_start < start < word_end or word_start < end < word_end:
+                if (key, word) not in found:
+                    found.append((key, word))
+                break
+        position = end
+    return found
+
+
+def _refuse_isolation_cuts(parts: Sequence[str], kwargs: Mapping[str, object]) -> None:
+    keys = list(kwargs.get("substrings_to_isolate") or []) + list((kwargs.get("tex_to_color_map") or {}).keys())
+    keys = [key for key in keys if isinstance(key, str)]
+    for part in parts:
+        if not isinstance(part, str):
+            continue
+        cuts = isolation_cuts(part, keys)
+        if cuts:
+            key, word = cuts[0]
+            raise MathTexSplitError(
+                f"The isolation key {key!r} would cut the command {word} in {part!r}: substrings_to_isolate / "
+                "tex_to_color_map keys are plain substrings and also match inside command names, which breaks "
+                "the LaTeX compile or silently draws a different formula. Drop the key; when the terms are "
+                "already separate parts, color them after building with color_mathtex(eq, {...}) (exact parts "
+                "only) instead of tex_to_color_map."
+            )
+
+
 def _tex_parts(mobject: Mobject) -> list[Mobject]:
     """Top-level TeX parts, with the same rules ``TransformMatchingTex`` applies.
 
@@ -824,7 +901,9 @@ def split_mathtex(*parts: str, **kwargs) -> MathTex:
     ``split_mathtex("a^2", "+", "b^2", "=", "c^2")`` is ``MathTex(...)`` plus verification:
     it raises ``MathTexSplitError`` instead of silently producing a different split when an
     argument is empty, contains ``{{`` (which Manim may or may not split further), or when
-    a ``tex_to_color_map`` / ``substrings_to_isolate`` entry matches nothing.
+    a ``tex_to_color_map`` / ``substrings_to_isolate`` entry matches nothing, or when such an
+    entry would cut a command name in one of the pieces (``"a"`` inside ``\frac{`` — refused
+    before LaTeX runs; color separate parts with ``color_mathtex`` afterwards instead).
     Pieces may cut through braces — ``split_mathtex(r"\frac{", "2", "}{", "4", "}")`` is fine.
     """
     for index, part in enumerate(parts):
@@ -837,6 +916,7 @@ def split_mathtex(*parts: str, **kwargs) -> MathTex:
                 f"argument {index} ({part!r}) contains '{{{{'. In split_mathtex each argument is already "
                 "one part: pass the inner pieces as separate arguments, or write '{ {' for literal nested braces."
             )
+    _refuse_isolation_cuts(parts, kwargs)
     mobject = MathTex(*parts, **kwargs)
     assert_mathtex_parts(mobject, parts)
 
@@ -848,20 +928,26 @@ def split_mathtex(*parts: str, **kwargs) -> MathTex:
     return mobject
 
 
-def color_mathtex(mobject: MathTex, colors: Mapping[str, object]) -> MathTex:
+def color_mathtex(mobject: MathTex, colors: Mapping[str, object], *, missing_ok: bool = False) -> MathTex:
     """``set_color_by_tex`` for each entry, but raise if an entry matches nothing.
 
     Manim CE >= 0.20 matches by exact string only (a whole part or an isolated substring),
     so a near-miss such as ``"c"`` against the part ``"c^2"`` colors nothing and reports nothing.
+    This is the way to color a formula built from separate parts (``split_mathtex``): it touches
+    whole parts only, so short keys such as ``"a"`` are safe next to ``\\frac{``.
+
+    ``missing_ok=True`` skips entries that match nothing — for one shared color map applied
+    to every line of a derivation, where a term is absent from some lines.
     """
     keys = _tex_keys(mobject)
     missing = [tex for tex in colors if tex not in keys]
-    if missing:
+    if missing and not missing_ok:
         raise MathTexSplitError(
             f"{missing} matched no part or isolated substring (exact match only); available: {_unique(keys)}"
         )
     for tex, color in colors.items():
-        mobject.set_color_by_tex(tex, color)
+        if tex in keys:
+            mobject.set_color_by_tex(tex, color)
     return mobject
 
 
@@ -874,21 +960,35 @@ class TexMatchReport:
     unused_key_map: tuple[tuple[str, str], ...]
     source_only: tuple[str, ...]
     target_only: tuple[str, ...]
+    # (key, occurrences in source, occurrences in target) for matched keys that occur more than
+    # once on either side. Manim pairs them in order of appearance; see ``__str__``.
+    repeated: tuple[tuple[str, int, int], ...] = ()
 
     @property
     def ok(self) -> bool:
-        """True when something visible really matches and every ``key_map`` entry is used."""
+        """True when something visible really matches and every ``key_map`` entry is used.
+
+        Repeated keys do not make a report "not ok": they are matched, just not necessarily
+        the occurrence you had in mind."""
         visible = [key for key in self.matched if key.strip()]
         return bool(visible or self.key_mapped) and not self.unused_key_map
 
     def __str__(self) -> str:
-        return (
+        text = (
             f"matched (move in place): {list(self.matched)}\n"
             f"key_map hits:            {list(self.key_mapped)}\n"
             f"key_map misses:          {list(self.unused_key_map)}\n"
             f"only in source (fade/morph out): {list(self.source_only)}\n"
             f"only in target (fade/morph in):  {list(self.target_only)}"
         )
+        if self.repeated:
+            counts = ", ".join(f"{key!r}: {n_src} -> {n_dst}" for key, n_src, n_dst in self.repeated)
+            text += (
+                f"\nrepeated keys (source -> target occurrences): {counts}\n"
+                "  paired in order of appearance; with unequal counts the extra occurrences fade in from / "
+                "fade out into a neighbour. To steer one occurrence, give it its own key, e.g. \"{a}\"."
+            )
+        return text
 
 
 def _unique(items: Iterable[str]) -> list[str]:
@@ -903,10 +1003,18 @@ def tex_match_report(source: Mobject, target: Mobject, key_map: Mapping[str, str
 
     Print it while drafting; ``report.ok`` is False when nothing visible matches (the
     "transform" is really a cross-fade) or a ``key_map`` entry names a part that does not exist.
+    ``report.repeated`` lists matched keys that occur more than once in either formula:
+    Manim matches all of them, pairing occurrences in order of appearance.
     """
-    src = _unique(mathtex_parts(source))
-    dst = _unique(mathtex_parts(target))
+    src_all, dst_all = mathtex_parts(source), mathtex_parts(target)
+    src = _unique(src_all)
+    dst = _unique(dst_all)
     matched = [key for key in src if key in dst]
+    repeated = [
+        (key, src_all.count(key), dst_all.count(key))
+        for key in matched
+        if key.strip() and (src_all.count(key) > 1 or dst_all.count(key) > 1)
+    ]
     src_left, dst_left = list(src), list(dst)
     hits: list[tuple[str, str]] = []
     misses: list[tuple[str, str]] = []
@@ -923,6 +1031,7 @@ def tex_match_report(source: Mobject, target: Mobject, key_map: Mapping[str, str
         unused_key_map=tuple(misses),
         source_only=tuple(key for key in src_left if key not in dst_left),
         target_only=tuple(key for key in dst_left if key not in src_left),
+        repeated=tuple(repeated),
     )
 
 
@@ -1281,18 +1390,72 @@ class LayoutError(AssertionError):
     """Raised by ``check_layout(..., raise_on_issue=True)``."""
 
 
+def _own_label(mobject: Mobject) -> str | None:
+    number = getattr(mobject, "number", None)  # DecimalNumber / Integer: show the value, not the first digit
+    if isinstance(number, (int, float)) and not isinstance(number, bool):
+        return f"{number:g}"
+    label = getattr(mobject, "tex_string", None) or getattr(mobject, "original_text", None) or getattr(mobject, "text", None)
+    if isinstance(label, str) and label.strip():
+        label = " ".join(label.split())
+        return label[:28] + "…" if len(label) > 28 else label
+    return None
+
+
+def _first_label(mobject: Mobject) -> str | None:
+    for candidate in mobject.get_family():
+        label = _own_label(candidate)
+        if label is not None:
+            return label
+    return None
+
+
+def _is_container(mobject: Mobject) -> bool:
+    """A plain group: no text / formula / number of its own and no shape of its own."""
+    return _own_label(mobject) is None and len(mobject.points) == 0 and bool(mobject.submobjects)
+
+
+def _members(mobject: Mobject) -> list[Mobject]:
+    """Direct submobjects that draw something, for a mobject that is only a container."""
+    if not _is_container(mobject):
+        return []
+    return [sub for sub in mobject.submobjects if sub.family_members_with_points()]
+
+
 def _describe(mobject: Mobject) -> str:
     kind = type(mobject).__name__
-    for candidate in mobject.get_family():
-        label = (
-            getattr(candidate, "tex_string", None)
-            or getattr(candidate, "original_text", None)
-            or getattr(candidate, "text", None)
-        )
-        if isinstance(label, str) and label.strip():
-            label = " ".join(label.split())
-            return f"{kind}({label[:28] + '…' if len(label) > 28 else label!r})"
-    return kind
+    members = _members(mobject)
+    labels = [label for label in (_first_label(member) for member in members) if label is not None]
+    if len(members) >= 2 and len(labels) == len(members):
+        shown = ", ".join(repr(label) for label in labels[:3]) + (", …" if len(labels) > 3 else "")
+        return f"{kind} of {len(members)} ({shown})"
+    label = _first_label(mobject)
+    return f"{kind}({label!r})" if label is not None else kind
+
+
+def unpack_groups(*mobjects: Mobject, levels: int = 1) -> list[Mobject]:
+    """Replace each group by its members, ``levels`` layers deep.
+
+    ``check_layout`` judges every entry of ``no_overlap`` by its whole bounding box, so a group
+    of labels (``plane.coordinate_labels``, ``axes.x_axis.numbers``, a row of badges) must be
+    passed as its members or the gaps between the labels count as occupied:
+    ``unpack_groups(plane.coordinate_labels, levels=2)`` gives every tick number
+    (one group per axis, then the numbers).
+
+    Only plain groups are opened. A ``Text``, a formula, a number or a shape is one label and
+    stays whole however large ``levels`` is, and so does anything without submobjects.
+    A card or badge *is* a plain group (box + text): do not unpack that far — its box and its
+    text overlap on purpose.
+    """
+    if levels < 1:
+        raise ValueError("levels must be at least 1")
+    current = list(mobjects)
+    for _ in range(levels):
+        current = [
+            member
+            for mobject in current
+            for member in (mobject.submobjects if _is_container(mobject) else [mobject])
+        ]
+    return current
 
 
 def _bounds(mobject: Mobject) -> tuple[float, float, float, float]:
@@ -1302,6 +1465,12 @@ def _bounds(mobject: Mobject) -> tuple[float, float, float, float]:
         float(mobject.get_bottom()[1]),
         float(mobject.get_top()[1]),
     )
+
+
+def _boxes_overlap(first: Mobject, second: Mobject, tolerance: float) -> bool:
+    l1, r1, b1, t1 = _bounds(first)
+    l2, r2, b2, t2 = _bounds(second)
+    return (min(r1, r2) - max(l1, l2)) > tolerance and (min(t1, t2) - max(b1, b2)) > tolerance
 
 
 def _missing_glyph_boxes(text: Mobject) -> int:
@@ -1403,13 +1572,16 @@ def check_layout(
     no_overlap
         Mobjects whose bounding boxes must not intersect each other (labels, cards, the
         caption). Overlaps smaller than ``overlap_tolerance`` in either direction are ignored.
+        Every entry is one box: a card or badge is rightly one entry, but a group of separate
+        labels must be passed as its members — ``*unpack_groups(plane.coordinate_labels, levels=2)``.
     check_text
         Also look inside the targets for Text / Tex that drew nothing, Tex that lost its
         Hangul, and Pango missing-glyph boxes.
 
     The frame is ``scene.camera.frame`` when a ``MovingCameraScene`` is passed, otherwise the
-    configured frame centered at the origin. Returns the issues (empty list = clean);
-    ``raise_on_issue=True`` raises ``LayoutError`` listing them instead.
+    configured frame centered at the origin. Returns a list of ``LayoutIssue`` (empty = clean),
+    each with ``kind``, ``message`` and ``mobjects``; ``raise_on_issue=True`` raises
+    ``LayoutError`` listing them instead.
 
     This sees bounding boxes only. It does not replace looking at the contact sheet from
     ``scripts/qa_frames.py``.
@@ -1467,11 +1639,15 @@ def check_layout(
             overlap_w = min(r1, r2) - max(l1, l2)
             overlap_h = min(t1, t2) - max(b1, b2)
             if overlap_w > overlap_tolerance and overlap_h > overlap_tolerance:
-                issues.append(LayoutIssue(
-                    "overlap",
-                    f"{_describe(first)} and {_describe(second)} overlap by {overlap_w:.2f} x {overlap_h:.2f}.",
-                    (first, second),
-                ))
+                message = f"{_describe(first)} and {_describe(second)} overlap by {overlap_w:.2f} x {overlap_h:.2f}."
+                for group, other in ((first, second), (second, first)):
+                    members = _members(group)
+                    if len(members) >= 2 and not any(_boxes_overlap(member, other, overlap_tolerance) for member in members):
+                        message += (
+                            f" Only the bounding box of the {_describe(group)} overlaps; none of its members does. "
+                            "A group is judged as one box: pass its members instead, e.g. *unpack_groups(group)."
+                        )
+                issues.append(LayoutIssue("overlap", message, (first, second)))
 
     if raise_on_issue and issues:
         raise LayoutError("Layout check failed:\n  " + "\n  ".join(str(issue) for issue in issues))

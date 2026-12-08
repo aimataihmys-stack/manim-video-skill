@@ -47,6 +47,7 @@ from manim import (  # noqa: E402
     Circle,
     Code,
     DecimalNumber,
+    Dot,
     Graph,
     Group,
     ManimColor,
@@ -125,6 +126,19 @@ def same_outline(a, b) -> bool:
 
     sa, sb = signature(a), signature(b)
     return sa.shape == sb.shape and bool(np.allclose(sa, sb, atol=2e-3))
+
+
+def glyph_boxes(mobject) -> np.ndarray:
+    """One row (center x, center y, width, height) per drawn glyph, in a stable order."""
+    rows = np.array([[*g.get_center()[:2], g.width, g.height] for g in mobject.family_members_with_points()])
+    keys = np.round(rows, 5)
+    return rows[np.lexsort((keys[:, 3], keys[:, 2], keys[:, 1], keys[:, 0]))]
+
+
+def same_picture(a, b) -> bool:
+    """True when two mobjects draw the same glyphs in the same places (count, centers, sizes)."""
+    boxes_a, boxes_b = glyph_boxes(a), glyph_boxes(b)
+    return boxes_a.shape == boxes_b.shape and bool(np.allclose(boxes_a, boxes_b, atol=1e-6))
 
 
 def inside_triangle(p, a, b, c, tol: float = 1e-9) -> bool:
@@ -542,22 +556,126 @@ class MathTexRuleTests(unittest.TestCase):
         self.assertFalse(report.ok)
 
     def test_multi_step_derivation_from_equations_md_keeps_every_term_matched(self):
-        kw = dict(tex_to_color_map={"A": BLUE, "B": RED, "C": GREEN})
+        colors = {"a": BLUE, "b": RED, "c": GREEN}
+
+        def line(*parts_):
+            return kit.color_mathtex(kit.split_mathtex(*parts_), colors, missing_ok=True)
+
         lines = [
-            MathTex("A", "^2", "+", "B", "^2", "=", "C", "^2", **kw),
-            MathTex("A", "^2", "=", "C", "^2", "-", "B", "^2", **kw),
-            MathTex("A", "^2", "=", "(", "C", "+", "B", ")", "(", "C", "-", "B", ")", **kw),
-            MathTex("A", "=", r"\sqrt{", "(", "C", "+", "B", ")", "(", "C", "-", "B", ")", "}", **kw),
+            line("a", "x", "^2", "+", "b", "x", "+", "c", "=", "0"),
+            line("x", "^2", "+", r"\frac{", "b", "}{", "a", "}", "x", "+", r"\frac{", "c", "}{", "a", "}", "=", "0"),
+            line("x", "^2", "+", r"\frac{", "b", "}{", "a", "}", "x", "=", "-", r"\frac{", "c", "}{", "a", "}"),
         ]
-        for prev, nxt in zip(lines, lines[1:]):
-            report = kit.tex_match_report(prev, nxt)
-            for term in ("A", "B", "C", "="):
+        reports = [kit.tex_match_report(prev, nxt) for prev, nxt in zip(lines, lines[1:])]
+        for report in reports:
+            self.assertTrue(report.ok)
+            for term in ("a", "b", "c", "x", "="):
                 self.assertIn(term, report.matched)
-        for line in lines:
-            by_part = dict(zip(parts(line), first_glyph_colors(line)))
-            self.assertEqual(by_part["A"], ManimColor(BLUE).to_hex().upper())
-            self.assertEqual(by_part["B"], ManimColor(RED).to_hex().upper())
-            self.assertEqual(by_part["C"], ManimColor(GREEN).to_hex().upper())
+        self.assertIn(("a", 1, 2), reports[0].repeated)  # the one "a" serves both denominators
+        self.assertIn((r"\frac{", 2, 2), reports[1].repeated)  # two fractions on both lines: first to first, second to second
+        for formula in lines:
+            for part_tex, color in zip(parts(formula), first_glyph_colors(formula)):
+                if part_tex in colors:
+                    self.assertEqual(color, ManimColor(colors[part_tex]).to_hex().upper())
+        scene = dry_scene()
+        scene.add(lines[0])
+        for prev, nxt in zip(lines, lines[1:]):
+            scene.play(TransformMatchingTex(prev, nxt, transform_mismatches=True))
+
+    def test_uppercase_isolation_keys_remain_usable_with_separate_parts(self):
+        # v2.1.0's own example: keys that touch no command name are still accepted.
+        kw = dict(tex_to_color_map={"A": BLUE, "B": RED, "C": GREEN})
+        line = kit.split_mathtex("A", "=", r"\sqrt{", "(", "C", "+", "B", ")", "(", "C", "-", "B", ")", "}", **kw)
+        by_part = dict(zip(parts(line), first_glyph_colors(line)))
+        self.assertEqual(by_part["A"], ManimColor(BLUE).to_hex().upper())
+        self.assertEqual(by_part["C"], ManimColor(GREEN).to_hex().upper())
+
+    def test_repeated_keys_are_paired_in_order_and_never_take_the_mismatch_path(self):
+        # E2E #2, measured: every part with a matching tex_string is in the matched Transform. Equal counts pair
+        # in order of appearance; unequal counts reuse occurrences (invisible copies that fade in / parts that fade out).
+        def pairing(src_args, dst_args, **kwargs):
+            src, dst = MathTex(*src_args).shift(UP), MathTex(*dst_args).shift(DOWN)
+            src_ref, dst_ref = src.copy(), dst.copy()
+
+            def nearest(point, reference):
+                return int(np.argmin([np.linalg.norm(p.get_center() - point) for p in reference.submobjects]))
+
+            def opacity(mob):
+                return round(float(mob.family_members_with_points()[0].get_fill_opacity()), 2)
+
+            animation = TransformMatchingTex(src, dst, **kwargs)
+            animation.begin()
+            matched = animation.animations[0]
+            self.assertEqual(type(matched).__name__, "Transform")
+            matched.interpolate(0)
+            start = [(m.get_center().copy(), opacity(m)) for group in matched.mobject.submobjects for m in group.submobjects]
+            matched.interpolate(1)
+            end = [(m.get_center().copy(), opacity(m)) for group in matched.mobject.submobjects for m in group.submobjects]
+            rows = sorted(
+                (src_args[nearest(c0, src_ref)], nearest(c0, src_ref), nearest(c1, dst_ref), o0, o1)
+                for (c0, o0), (c1, o1) in zip(start, end)
+            )
+            others = [mob for anim in animation.animations[1:] for mob in anim.mobject.family_members_with_points()]
+            return rows, others
+
+        for kwargs in ({}, {"transform_mismatches": True}):
+            with self.subTest(kwargs=kwargs):
+                # equal counts: first "a" -> first "a", second "a" -> second "a"
+                rows, others = pairing(["a", "b", "a"], ["a", "a", "b"], **kwargs)
+                self.assertEqual([r for r in rows if r[0] == "a"], [("a", 0, 0, 1.0, 1.0), ("a", 2, 1, 1.0, 1.0)])
+                self.assertEqual(others, [])
+                # 1 -> 3: the one source part reaches all three targets; two of the travellers start invisible
+                rows, others = pairing(["a", "b"], ["a", "a", "a", "b"], **kwargs)
+                self.assertEqual([r for r in rows if r[0] == "a"], [("a", 0, 0, 1.0, 1.0), ("a", 0, 1, 0.0, 1.0), ("a", 0, 2, 0.0, 1.0)])
+                self.assertEqual(others, [])
+                # 3 -> 1: all three source parts fly to the one target; two of them fade out on the way
+                rows, others = pairing(["a", "a", "a", "b"], ["a", "b"], **kwargs)
+                self.assertEqual([r for r in rows if r[0] == "a"], [("a", 0, 0, 1.0, 1.0), ("a", 1, 0, 1.0, 0.0), ("a", 2, 0, 1.0, 0.0)])
+                self.assertEqual(others, [])
+                # 2 -> 3: first source serves the first two targets, second source the third
+                rows, _ = pairing(["a", "a", "b"], ["a", "a", "a", "b"], **kwargs)
+                self.assertEqual([r for r in rows if r[0] == "a"], [("a", 0, 0, 1.0, 1.0), ("a", 0, 1, 0.0, 1.0), ("a", 1, 2, 1.0, 1.0)])
+
+    def test_a_math_accent_shifts_when_its_base_is_split_off(self):
+        # Rule 6's exception, measured: TeX applies the slant correction of an accent only over a single
+        # character, and a part / isolated substring puts group markers between the accent and its base.
+        plain = MathTex(r"\bar{\psi} + \psi")
+        split_off = {
+            "separate arguments": MathTex(r"\bar{", r"\psi", "}", "+", r"\psi"),
+            "double braces": MathTex(r"\bar{ {{\psi}} } + {{\psi}}"),
+            "isolated substring": MathTex(r"\bar{\psi} + \psi", substrings_to_isolate=[r"\psi"]),
+        }
+        for how, other in split_off.items():
+            with self.subTest(how=how):
+                boxes, other_boxes = glyph_boxes(plain), glyph_boxes(other)
+                self.assertEqual(boxes.shape, other_boxes.shape)  # same glyphs ...
+                shift = float(np.abs(boxes - other_boxes).max())
+                self.assertGreater(shift, 0.03)  # ... but the bar moved (0.055 at font_size=48)
+                self.assertLess(shift, 0.09)
+                self.assertAlmostEqual(other.width, plain.width, places=6)
+        # The accented symbol kept whole: nothing moves.
+        self.assertTrue(same_picture(plain, MathTex(r"\bar{\psi}", "+", r"\psi")))
+        self.assertTrue(same_picture(plain, MathTex(r"\bar{\psi} + \psi", substrings_to_isolate=[r"\bar{\psi}", r"\psi"])))
+        for accent, base in (("hat", "f"), ("tilde", "f"), ("dot", "y"), ("vec", "v")):
+            with self.subTest(accent=accent):
+                self.assertFalse(same_picture(MathTex(rf"\{accent}{{{base}}}"), MathTex(rf"\{accent}{{", base, "}")))
+        # Not accents: splitting inside them moves nothing.
+        for tex, pieces in (
+            (r"\overline{x}", [r"\overline{", "x", "}"]),
+            (r"\sqrt{f}", [r"\sqrt{", "f", "}"]),
+            (r"\frac{a}{b}", [r"\frac{", "a", "}{", "b", "}"]),
+            (r"x^{n}", ["x", "^{", "n", "}"]),
+        ):
+            with self.subTest(tex=tex):
+                self.assertTrue(same_picture(MathTex(tex), MathTex(*pieces)))
+
+    def test_a_braced_copy_is_a_different_key_with_the_same_glyph(self):
+        # The documented way to steer one occurrence: "{a}" renders like "a" but matches only "{a}".
+        plain, braced = MathTex("a", "+", "a"), MathTex("a", "+", "{a}")
+        np.testing.assert_allclose(glyph_centers(plain), glyph_centers(braced), atol=1e-6)
+        report = kit.tex_match_report(MathTex("a", "x", "+", "{a}"), MathTex("{a}", "+", "a", "x"))
+        self.assertEqual(report.repeated, ())
+        self.assertEqual(set(report.matched), {"a", "x", "+", "{a}"})
 
     def test_removed_and_remaining_part_apis(self):
         self.assertFalse(hasattr(MathTex, "get_parts_by_tex"))
@@ -612,6 +730,92 @@ class MathHelperTests(unittest.TestCase):
         colored = kit.split_mathtex("a^2", "+", "b^2", tex_to_color_map={"a^2": RED})
         self.assertEqual(first_glyph_colors(colored)[0], ManimColor(RED).to_hex().upper())
 
+    def test_split_mathtex_refuses_isolation_keys_that_would_cut_a_command(self):
+        # E2E #1: the parts are already separate, yet "a" in tex_to_color_map also matches inside "\\frac{".
+        media = Path(tempfile.mkdtemp(prefix="isolation_guard_", dir=WORKDIR))
+        original = config.media_dir
+        config.media_dir = str(media)
+        try:
+            with self.assertRaises(kit.MathTexSplitError) as ctx:
+                kit.split_mathtex("x", "=", r"\frac{", "b", "}{", "a", "}", tex_to_color_map={"a": RED, "b": BLUE})
+            message = str(ctx.exception)
+            self.assertIn(r"\frac", message)
+            self.assertIn("color_mathtex", message)
+            with self.assertRaises(kit.MathTexSplitError):
+                kit.split_mathtex(r"\left(", "g", r"\right)", substrings_to_isolate=["g"])
+            with self.assertRaises(kit.MathTexSplitError):
+                kit.split_mathtex(r"\text{if }", "t", ">", "0", tex_to_color_map={"t": RED})
+        finally:
+            config.media_dir = original
+        self.assertEqual(list(media.rglob("*.log")), [])  # refused before LaTeX ever ran
+        # Keys that do not touch a command name still work, and so does the recommended way.
+        kit.split_mathtex("A", "=", r"\sqrt{", "C", "}", tex_to_color_map={"A": RED, "C": GREEN})
+        kit.split_mathtex(r"\bar{\psi}", "+", r"\psi", tex_to_color_map={r"\psi": BLUE})
+        eq = kit.split_mathtex("x", "=", r"\frac{", "b", "}{", "a", "}")
+        kit.color_mathtex(eq, {"a": RED, "b": BLUE})
+        self.assertEqual(dict(zip(parts(eq), first_glyph_colors(eq)))["a"], ManimColor(RED).to_hex().upper())
+
+    def test_isolation_cut_prediction_agrees_with_latex(self):
+        # predicted cut  <=>  the isolated formula fails to compile or is no longer the same picture
+        expected = {
+            (r"\frac{a}{b}", ("a",)): "error",
+            (r"\frac{a}{b}", ("b",)): "same",
+            (r"\left( g \right)", ("g",)): "error",
+            (r"x^2 + \tfrac{1}{2}", ("t",)): "error",
+            (r"\alpha + \beta", ("al",)): "error",
+            (r"\overline{\psi} + \psi", (r"\psi",)): "same",
+            (r"\bar{\psi} + \psi", (r"\bar{\psi}", r"\psi")): "same",
+            (r"a^2 + b^2 = c^2", ("a", "b", "c")): "same",
+            (r"\sqrt{A + C}", ("A", "C")): "same",
+            # a key that is the start of a longer command: compiles, and draws something else
+            (r"x \in A, \; n \to \infty", (r"\in",)): "different",
+            (r"\left( x \le 1 \right)", (r"\le",)): "different",
+            (r"\sin x + \sinh x", (r"\sin",)): "different",
+            (r"x \cdot y \cdots", (r"\cdot",)): "different",
+            # control symbols are commands too
+            (r"a \, b, c", (",",)): "error",
+            (r"\|x\| + |y|", ("|",)): "error",
+            (r"a \! b!", ("!",)): "error",
+            (r"50\% + \%", (r"\%",)): "same",
+            (r"\{a\} + {b}", ("{b}",)): "same",
+            (r"a \\ b", ("b",)): "same",
+        }
+        for (tex, keys), outcome in expected.items():
+            with self.subTest(tex=tex, keys=keys):
+                predicted = bool(kit.isolation_cuts(tex, list(keys)))
+                self.assertEqual(predicted, bool(doc_snippets.isolation_cuts(tex, list(keys))))
+                plain = MathTex(tex)
+                try:
+                    isolated = MathTex(tex, substrings_to_isolate=list(keys))
+                except ValueError:
+                    measured = "error"
+                else:
+                    measured = "same" if same_picture(plain, isolated) else "different"
+                self.assertEqual(measured, outcome)
+                self.assertEqual(predicted, measured != "same")
+        # The check is about command names only. A key that separates a command from its arguments
+        # ("\frac{a}" leaves "{b}" outside the group) also fails to compile, and is not predicted.
+        self.assertEqual(kit.isolation_cuts(r"\frac{a}{b}", [r"\frac{a}", "a"]), [])
+        with self.assertRaises(ValueError):
+            MathTex(r"\frac{a}{b}", substrings_to_isolate=[r"\frac{a}"])
+
+    def test_split_mathtex_refuses_a_key_that_is_the_start_of_a_longer_command(self):
+        # No LaTeX error would ever show this one: "\in" + "fty" compiles.
+        with self.assertRaises(kit.MathTexSplitError) as ctx:
+            kit.split_mathtex("x", r"\in", "A", r"\to", r"\infty", tex_to_color_map={r"\in": RED})
+        self.assertIn(r"\infty", str(ctx.exception))
+        eq = kit.color_mathtex(kit.split_mathtex("x", r"\in", "A", r"\to", r"\infty"), {r"\in": RED})
+        self.assertTrue(same_picture(eq, MathTex(r"x \in A \to \infty")))
+
+    def test_color_mathtex_can_share_one_color_map_across_lines(self):
+        colors = {"a": RED, "b": BLUE, "c": GREEN}
+        line = kit.split_mathtex("a", "x", "+", "b")
+        with self.assertRaises(kit.MathTexSplitError):
+            kit.color_mathtex(line, colors)  # "c" is not in this line
+        kit.color_mathtex(line, colors, missing_ok=True)
+        by_part = dict(zip(parts(line), first_glyph_colors(line)))
+        self.assertEqual((by_part["a"], by_part["b"]), (ManimColor(RED).to_hex().upper(), ManimColor(BLUE).to_hex().upper()))
+
     def test_color_mathtex_raises_instead_of_silently_doing_nothing(self):
         eq = kit.split_mathtex("E", "=", "m", "c^2")
         with self.assertRaises(kit.MathTexSplitError) as ctx:
@@ -658,6 +862,23 @@ class MathHelperTests(unittest.TestCase):
         nested = Group(MathTex("x", "+", "y"), VGroup(MathTex("z"), Tex("text")))
         self.assertEqual(kit.mathtex_parts(nested), ["x", "+", "y", "z", "text"])
         TransformMatchingTex(nested, MathTex("x", "+", "y", "z", "text"))
+
+    def test_tex_match_report_lists_repeated_keys(self):
+        # E2E #2: with the same tex_string several times in one formula the report said only "matched".
+        src = MathTex("a", "x", "+", "b", "=", "a")
+        dst = MathTex("a", "+", "a", "+", "a", "x", "+", "b")
+        report = kit.tex_match_report(src, dst)
+        self.assertEqual(report.repeated, (("a", 2, 3), ("+", 1, 3)))
+        self.assertTrue(report.ok)  # repeated keys are information, not an error
+        text = str(report)
+        self.assertIn("repeated keys", text)
+        self.assertIn("'a': 2 -> 3", text)
+        self.assertIn("in order of appearance", text)
+        clean = kit.tex_match_report(MathTex("a", "+", "b"), MathTex("b", "+", "a"))
+        self.assertEqual(clean.repeated, ())
+        self.assertNotIn("repeated keys", str(clean))
+        # a key that repeats on one side only and matches nothing is not a pairing question
+        self.assertEqual(kit.tex_match_report(MathTex("a", "+", "a"), MathTex("b")).repeated, ())
 
     def test_tex_match_report_looks_through_groups_and_prints(self):
         a = MathTex("x", "+", "y")
@@ -1078,6 +1299,22 @@ class HangulFormulaTests(unittest.TestCase):
         eq.set_color_by_tex(r"\text{기울기}", GREEN)  # the Hangul group is addressable as a key too
         self.assertEqual([hexcolor(g) for g in eq.family_members_with_points()].count(ManimColor(GREEN).to_hex().upper()), 3)
 
+    @needs_korean_tex
+    def test_ko_mathtex_keys_are_the_wrapped_strings(self):
+        # E2E #5: which string is the key after ko_mathtex — the original or the \text{...} form?
+        kit.use_korean_tex()
+        eq = kit.ko_mathtex("기울기", "=", r"\frac{", "세로", "}{", "가로", "}")
+        self.assertEqual(parts(eq)[3], kit.wrap_hangul_in_text("세로"))
+        self.assertEqual(kit.wrap_hangul_in_text("세로"), r"\text{세로}")
+        with self.assertRaises(kit.MathTexSplitError):
+            kit.color_mathtex(eq, {"세로": RED})  # the unwrapped text is not a key
+        kit.color_mathtex(eq, {kit.wrap_hangul_in_text("세로"): RED, r"\text{가로}": BLUE})
+        colors = dict(zip(parts(eq), first_glyph_colors(eq)))
+        self.assertEqual(colors[r"\text{세로}"], ManimColor(RED).to_hex().upper())
+        self.assertEqual(colors[r"\text{가로}"], ManimColor(BLUE).to_hex().upper())
+        target = kit.ko_mathtex("기울기", "=", r"\frac{", "1", "}{", "2", "}")
+        self.assertIn(r"\text{기울기}", kit.tex_match_report(eq, target).matched)
+
     @unittest.skipUnless(shutil.which("xelatex"), "xelatex not on PATH")
     def test_ko_mathtex_raises_when_hangul_compiles_but_does_not_render(self):
         no_kotex = TexTemplate(tex_compiler="xelatex", output_format=".xdv")  # xelatex without a Hangul font
@@ -1138,6 +1375,57 @@ class LayoutCheckTests(unittest.TestCase):
         barely = kit.label_box("살짝").next_to(a, RIGHT, buff=-0.01)
         self.assertEqual(kit.check_layout([], no_overlap=[a, barely]), [])  # inside the default tolerance
         self.assertEqual(self.kinds(kit.check_layout([], no_overlap=[a, barely], overlap_tolerance=0.0)), ["overlap"])
+
+    def test_unpack_groups(self):
+        plane = kit.make_math_plane()
+        plane.add_coordinates([1, 2, 4], [-2, 2])
+        self.assertEqual(len(plane.coordinate_labels), 2)  # one group per axis
+        numbers = kit.unpack_groups(plane.coordinate_labels, levels=2)
+        self.assertEqual(len(numbers), 5)
+        self.assertEqual(sorted(float(n.get_value()) for n in numbers), [-2.0, 1.0, 2.0, 2.0, 4.0])
+        self.assertEqual(kit.unpack_groups(plane.coordinate_labels), list(plane.coordinate_labels))  # levels=1
+        # Only plain groups are opened: one level too many does not take the numbers apart into digits.
+        self.assertEqual(kit.unpack_groups(plane.coordinate_labels, levels=5), numbers)
+        square, circle, dot = Square(), Circle(), Dot()
+        word, formula = kit.korean_text("가나"), MathTex("a", "+", "b")
+        self.assertEqual(
+            kit.unpack_groups(VGroup(square, VGroup(circle, word)), dot, formula, levels=3),
+            [square, circle, word, dot, formula],
+        )
+        # A badge is a plain group of a box and a text, so the caller decides how deep to go.
+        badge = kit.label_box("라벨", size=18)
+        self.assertEqual(kit.unpack_groups(VGroup(badge, word)), [badge, word])
+        self.assertEqual(len(kit.unpack_groups(VGroup(badge, word), levels=2)), len(badge.submobjects) + 1)
+        with self.assertRaises(ValueError):
+            kit.unpack_groups(VGroup(square), levels=0)
+
+    def test_a_group_is_judged_by_its_whole_box_and_the_message_says_how_to_unpack(self):
+        # E2E #4: `*plane.coordinate_labels` passes one group per axis; a label that sits between two tick
+        # numbers is inside that group's bounding box without touching any number.
+        plane = kit.make_math_plane()
+        plane.add_coordinates([1, 2, 4, 6], [1, 3])
+        x_numbers = plane.coordinate_labels[0]
+        between = kit.label_box("x = 3", size=14).move_to((x_numbers[1].get_center() + x_numbers[2].get_center()) / 2)
+        self.assertGreater(between.get_left()[0], x_numbers[1].get_right()[0])
+        self.assertLess(between.get_right()[0], x_numbers[2].get_left()[0])
+        issues = kit.check_layout([], no_overlap=[between, *plane.coordinate_labels])
+        self.assertEqual(self.kinds(issues), ["overlap"])
+        self.assertIn("VGroup of 4 ('1', '2', '4', …)", issues[0].message)
+        self.assertIn("none of its members", issues[0].message)
+        self.assertIn("unpack_groups", issues[0].message)
+        self.assertEqual(kit.check_layout([], no_overlap=[between, *kit.unpack_groups(plane.coordinate_labels, levels=2)]), [])
+        # a real collision with one number is still found after unpacking, and names that number
+        on_top = kit.label_box("x = 2", size=14).move_to(x_numbers[1])
+        issues = kit.check_layout([], no_overlap=[on_top, *kit.unpack_groups(plane.coordinate_labels, levels=2)])
+        self.assertEqual(self.kinds(issues), ["overlap"])
+        self.assertNotIn("unpack_groups", issues[0].message)
+
+    def test_layout_issue_fields(self):
+        off = kit.korean_text("화면 밖").move_to(RIGHT * 7.2)
+        issue = kit.check_layout([off])[0]
+        self.assertEqual((issue.kind, issue.mobjects), ("off_frame", (off,)))
+        self.assertTrue(issue.message.startswith("Text('화면 밖')"))
+        self.assertEqual(str(issue), f"[off_frame] {issue.message}")
 
     def test_missing_glyph_boxes_are_reported_and_real_text_is_not(self):
         # Pango with font fallback switched off draws the same hex boxes a machine without a Korean font shows.

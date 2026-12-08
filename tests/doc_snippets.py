@@ -200,6 +200,46 @@ def unopened_double_braces(tex: str) -> List[int]:
     return found
 
 
+def isolation_cuts(tex: str, keys: List[str]) -> List[Tuple[str, str]]:
+    """(key, command) for isolation keys that would cut a command (``\\frac``, ``\\,``) in ``tex``.
+
+    ``substrings_to_isolate`` / ``tex_to_color_map`` keys are plain substrings; Manim wraps every
+    occurrence, the "a" inside ``\\frac`` included, and the formula then fails to compile or, for
+    a key that starts a longer command (``\\in`` in ``\\infty``), silently draws something else.
+    Same walk as ``lib/manim_kit.isolation_cuts`` (tests/test_kit.py checks both against real compiles).
+    """
+    keys = [key for key in keys if key]
+    words: List[Tuple[int, int, str]] = []
+    i = 0
+    while i < len(tex):
+        if tex[i] != "\\":
+            i += 1
+            continue
+        m = re.match(r"\\[A-Za-z@]+", tex[i:])
+        end = i + m.end() if m else min(i + 2, len(tex))
+        words.append((i, end, tex[i:end]))
+        i = end
+    found: List[Tuple[str, str]] = []
+    position = 0
+    while keys and position < len(tex):
+        best: Optional[Tuple[int, str]] = None
+        for key in keys:
+            index = tex.find(key, position)
+            if index >= 0 and (best is None or index < best[0] or (index == best[0] and len(key) > len(best[1]))):
+                best = (index, key)
+        if best is None:
+            break
+        start, key = best
+        end = start + len(key)
+        for word_start, word_end, word in words:
+            if word_start < start < word_end or word_start < end < word_end:
+                if (key, word) not in found:
+                    found.append((key, word))
+                break
+        position = end
+    return found
+
+
 def _call_name(node: ast.Call) -> str:
     func = node.func
     if isinstance(func, ast.Name):
@@ -246,6 +286,7 @@ def lint_tex_strings(code: str, origin: str, first_line: int = 1) -> List[str]:
       positional formulas, f-strings, ``substrings_to_isolate`` items, ``tex_to_color_map`` keys,
       ``set_color_by_tex`` / ``set_opacity_by_tex`` keys, and ``key_map`` entries
     * a ``{{`` in a formula that will not open a group (silently unsplit on Manim CE >= 0.20.1)
+    * an isolation / color-map key that would cut a command name in one of the formula strings
     """
     try:
         tree = ast.parse(code)
@@ -255,6 +296,16 @@ def lint_tex_strings(code: str, origin: str, first_line: int = 1) -> List[str]:
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
+        if _call_name(node) in TEX_CALLS:
+            literals = _tex_literals(node)
+            formulas = [lit for lit, whole in literals if whole and isinstance(lit, ast.Constant) and isinstance(lit.value, str)]
+            keys = [lit.value for lit, whole in literals if not whole and isinstance(lit, ast.Constant) and isinstance(lit.value, str)]
+            for formula in formulas:
+                for key, word in isolation_cuts(formula.value, keys):
+                    problems.append(
+                        f"{origin}:{first_line + formula.lineno - 1}: isolation key {key!r} cuts the command {word} in "
+                        f"{formula.value[:48]!r} (keys are plain substrings; drop it, or color separate parts with color_mathtex)"
+                    )
         for literal, is_formula in _tex_literals(node):
             is_plain = isinstance(literal, ast.Constant) and isinstance(literal.value, str)
             if not (is_plain or isinstance(literal, ast.JoinedStr)):

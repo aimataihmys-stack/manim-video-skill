@@ -2,7 +2,7 @@
 
 Exercises:
 - Runtime Korean font auto-detection (pick_korean_font)
-- Korean FadeIn reveals (zero Write() jamo splitting)
+- Korean FadeIn reveals (zero Write() jamo splitting) and FadeTransform caption / card swaps
 - Coordinate plane clipped strictly before the right-side info card (clip_x_for_card)
 - Preserving 1x unit triangles visibly inside a 2x/3x scaled triangle
 - Ghost-free stage transitions (FadeOut labels separately from shapes)
@@ -32,8 +32,8 @@ from manim import (
     DecimalNumber,
     FadeIn,
     FadeOut,
+    FadeTransform,
     MathTex,
-    ReplacementTransform,
     Scene,
     TransformFromCopy,
     TransformMatchingTex,
@@ -137,8 +137,10 @@ class KoreanSlopeSmokeScene(Scene):
             FadeOut(u1_labels),
             u1_shapes.animate.set_opacity(0.45),
             TransformFromCopy(u1_shapes, u2_shapes),
-            ReplacementTransform(cap, cap2),
-            ReplacementTransform(card1, card2),
+            # A different Korean sentence replaces the old one: cross-fade it. ReplacementTransform
+            # would interpolate unrelated glyph outlines and smear the strokes mid-way.
+            FadeTransform(cap, cap2),
+            FadeTransform(card1, card2),
             run_time=1.2,
         )
         cap = cap2
@@ -168,7 +170,7 @@ class KoreanSlopeSmokeScene(Scene):
 
         cap3 = caption_card("따라서 직선 위 어느 두 점을 잡아도 기울기 m = 1/2로 항상 일정합니다.", palette=pal, font=kfont)
         check_layout([card, eq1, pct_row, cap3, big2_labels], no_overlap=[card, eq1, pct_row, cap3, *big2_labels], raise_on_issue=True)
-        self.play(ReplacementTransform(cap, cap3), Write(eq1), FadeIn(pct_row), run_time=0.9)
+        self.play(FadeTransform(cap, cap3), Write(eq1), FadeIn(pct_row), run_time=0.9)
         cap = cap3
         self.play(
             TransformMatchingTex(eq1, eq2, transform_mismatches=True),
