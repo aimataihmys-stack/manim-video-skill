@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.1.1 — 2026-12-09
+
+2.1.0을 새로 clone해 문서만 보고 영상 한 편(이차방정식 근의 공식 유도, 45.7초)을 만들어 본 점검에서 나온 5건을 반영했습니다. 검증 환경은 2.1.0과 같고, 키트 시험은 Manim CE 0.20.1 / 0.21.0 / 0.22.1에서 돌렸습니다.
+
+### 고친 결함
+
+- **한글 자막·카드 교체 권장이 문서마다 달랐습니다.** `references/korean-and-typography.md`, `SKILL.md`, `references/animations.md`, `references/production-quality.md`가 `ReplacementTransform`을 권했는데, 서로 다른 한글 문장 사이에서는 글리프 윤곽을 보간하느라 중간 프레임의 획이 뭉개집니다(720p, 1.2초 교체의 가운데 프레임에서 확인). 문장·카드 교체는 `FadeTransform`(또는 `FadeOut` + `FadeIn`)으로 통일하고, `ReplacementTransform`은 같은 구조끼리(같은 글자의 이동·스타일 변경, 짧은 기호, 도형)로 구분했습니다. `examples/smoke_korean_math.py`의 자막·카드 교체 3곳도 `FadeTransform`으로 바꿨습니다.
+- **`references/equations.md` 규칙 6("나눠도 배치는 그대로")에 예외가 있었습니다.** 수식 악센트(`\bar`, `\hat`, `\vec`, `\tilde`, `\dot`)의 밑 글자를 따로 조각내거나 isolate하면 TeX이 기울임 보정을 하지 않아 악센트가 옆으로 밀립니다(`font_size=48`에서 `\bar{\psi}`의 막대 0.055, `\hat{f}`의 모자 0.07). 분수·근호·지수·`\overline`은 그대로입니다. 규칙에 예외를 적고, 같은 문서의 `tex_to_color_map` 예제는 `\bar{\psi}`를 통째로 키로 주도록 고쳤습니다.
+- `references/korean-and-typography.md`: `tex_font_size`를 쓰는 문장에 import가 있는 실행 예제를 붙였습니다.
+
+### 추가
+
+- **isolate 키가 명령어를 자르는지 미리 검사.** `tex_to_color_map` / `substrings_to_isolate`의 키는 단순 부분 문자열이라 인자를 이미 나눴어도 `\frac{` 조각 안의 `a`까지 감쌉니다. 실측한 결과는 두 가지입니다. (1) LaTeX 오류: `"a"`와 `\frac`, `"g"`와 `\right`, `"t"`와 `\text`, `","`와 `\,`. (2) 오류 없이 다른 수식: 더 긴 명령의 앞부분인 키 — `\in`이 `\infty`를 `\in` + `fty`로, `\le`가 `\left(`를, `\sin`이 `\sinh`를, `\cdot`이 `\cdots`를 가릅니다. `isolation_cuts(tex, keys)`가 이를 판정하고, `split_mathtex`와 `ko_mathtex`는 그런 키를 받으면 LaTeX을 돌리기 전에 `MathTexSplitError`를 냅니다. `tests/doc_snippets.py`의 정적 검사도 문서 예제의 `MathTex`/`Tex`/`split_mathtex` 호출에 같은 판정을 적용합니다. 판정은 실제 컴파일 결과 19건과 대조해 시험합니다.
+- **`color_mathtex(eq, colors, missing_ok=True)`.** 여러 줄에 같은 색 표를 쓸 때 그 줄에 없는 항은 건너뜁니다(기본값은 예전처럼 예외).
+- **`tex_match_report`의 중복 키 표시.** `TexMatchReport.repeated`가 `(키, 원본 개수, 대상 개수)`를 담고, 출력에 `repeated keys (source -> target occurrences)` 줄이 붙습니다. `report.ok`의 판정은 그대로입니다.
+- **`unpack_groups(*groups, levels=1)`.** `check_layout`의 `no_overlap`은 항목 하나를 상자 하나로 보므로, `plane.coordinate_labels`처럼 축마다 묶인 눈금 숫자는 낱개로 풀어서 넘겨야 합니다(`levels=2`). 순수한 묶음만 풀고 `Text`·수식·숫자·도형은 `levels`가 커도 통째로 둡니다. 묶음의 상자만 겹치고 그 안의 어느 것도 겹치지 않으면 `check_layout`의 메시지가 그 사실과 `unpack_groups`를 알려 줍니다. 묶음과 숫자의 표시도 `VGroup of 4 ('1', '2', '4', …)`, `DecimalNumber('2')`처럼 읽기 쉽게 바꿨습니다.
+- `references/equations.md`: 규칙 7(같은 `tex_string`이 여러 번 나오면 `TransformMatchingTex`는 전부 맞추며 나온 순서대로 짝짓는다)과 개수별 동작 표(2→2, 1→3, 3→1, 2→3 실측), 특정 하나만 따로 보내려면 `"{a}"`처럼 키를 다르게 주는 방법, `ko_mathtex` 뒤의 키는 감싼 문자열(`\text{세로}`, `wrap_hangul_in_text`)이라는 설명.
+- `references/production-quality.md`: `check_layout` 인자·기본값 표(`margin=0.25` 등), `LayoutIssue`의 `kind`·`message`·`mobjects`, "묶음은 상자 하나" 설명과 `unpack_groups` 예제.
+- `SKILL.md`: 키트 목록에 `tex_font_size`, `unpack_groups` 추가. 규칙 2·7·10·11에 위 내용을 한 줄씩 반영.
+
+### 변경
+
+- `references/equations.md`의 다단계 유도 예제를 소문자 `a`, `b`, `c`와 `\frac{`이 함께 나오는 식으로 바꾸고, "먼저 나누고 색은 `color_mathtex`로" 순서를 명시했습니다.
+
+### 하위 호환
+
+- `split_mathtex` / `ko_mathtex`에 명령어를 자르는 키를 주면 이제 LaTeX 오류(`ValueError`)나 조용히 달라진 수식 대신 `MathTexSplitError`가 납니다. `MathTexSplitError`는 `ValueError`의 하위 클래스라 `except ValueError`는 그대로 잡습니다. 명령어를 건드리지 않는 키(`{"A": ..., "C": ...}`와 `\sqrt{`)는 예전처럼 됩니다.
+- `check_layout`이 돌려주는 `LayoutIssue.kind`와 판정은 그대로이고, 묶음·숫자가 들어간 `message`의 글귀만 달라졌습니다.
+- `TexMatchReport`에 기본값이 있는 필드 `repeated`가 끝에 추가됐습니다. `color_mathtex`의 `missing_ok`는 키워드 전용입니다.
+
 ## 2.1.0 — 2026-12-09
 
 검증 환경: Manim CE 0.22.1 (Python 3.12, `uvx`), TeX Live 2026 (`pdflatex`, `xelatex`, `kotex`, `dvisvgm`), macOS, Pango 글꼴 Pretendard.

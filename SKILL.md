@@ -1,7 +1,7 @@
 ---
 name: manim-video
 description: "Manim Community Edition (v0.20.1–v0.22, verified on v0.22.1) animation production skill for 3Blue1Brown-style math, Korean math-education, algorithm, equation-derivation, architecture, and paper explainer videos — with executed doc examples, MathTex splitting rules for v0.20.1+, Korean/CJK typography & XeLaTeX+kotex support, reusable math helpers, LaTeX error diagnosis, and ffmpeg contact-sheet visual QA."
-version: 2.1.0
+version: 2.1.1
 license: MIT
 author: "aimataihmys-stack (standalone edition; derived from SHL0MS & Hermes Agent MIT skill)"
 platforms: [macos, linux]

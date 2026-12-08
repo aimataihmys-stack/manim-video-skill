@@ -85,7 +85,7 @@ try:  # Manim CE >= 0.20
 except Exception:  # pragma: no cover
     MathTexPart = None
 
-__version__ = "2.1.0"
+__version__ = "2.1.1"
 
 __all__ = [
     "Palette",
