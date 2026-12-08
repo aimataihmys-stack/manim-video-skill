@@ -13,12 +13,16 @@ The regression tests that pin the current rules are in tests/test_kit.py (MathTe
 
 from __future__ import annotations
 
+import atexit
+import shutil
 import tempfile
 
 import manim
 from manim import RED, YELLOW, MathTex, Mobject, config
 
-config.media_dir = tempfile.mkdtemp(prefix="manim_skill_probe_")
+MEDIA_DIR = tempfile.mkdtemp(prefix="manim_skill_probe_")
+atexit.register(shutil.rmtree, MEDIA_DIR, ignore_errors=True)
+config.media_dir = MEDIA_DIR
 config.verbosity = "CRITICAL"
 
 

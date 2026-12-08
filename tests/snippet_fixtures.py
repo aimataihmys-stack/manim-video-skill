@@ -155,3 +155,7 @@ def write_asset_files(workdir: Path) -> None:
         encoding="utf-8",
     )
     (workdir / "example.py").write_text("def slope(dx, dy):\n    return dy / dx\n", encoding="utf-8")
+    (workdir / "audio").mkdir(exist_ok=True)
+    (workdir / "audio" / "beat1.srt").write_text(
+        "1\n00:00:00,100 --> 00:00:02,900\n직선 위 어느 두 점을 잡아도 기울기는 같습니다.\n", encoding="utf-8"
+    )

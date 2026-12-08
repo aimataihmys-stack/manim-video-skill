@@ -14,19 +14,20 @@ static (always; Python 3.9+, no manim):
   6. LaTeX string lint: non-raw literals, and `{{` that will not open a group (CE >= 0.20.1)
   7. Python / shell syntax of the repo files, plus the unit tests in tests/test_static.py
 
-live (default when Manim can be imported through scripts/run_manim.sh; forced by --snippets):
+live (--snippets; needs Manim through scripts/run_manim.sh, fails if it is unavailable):
   8. tests/test_kit.py — kit unit tests, MathTex splitting-rule regressions, Korean TeX, tex_doctor
   9. tests/doc_snippets.py — every ```python block in the docs executed against Manim
 
-render (--render):
+render (--render; implies --snippets):
  10. examples/smoke_korean_math.py render + ffmpeg contact-sheet QA
  11. examples/smoke_korean_tex.py render (Korean inside LaTeX; reported as SKIP without xelatex+kotex)
+ 12. examples/smoke_narration_sync.py render with a synthetic narration track (audio stream + .srt cues)
 
 Usage:
-    python3 tests/verify_skill.py              # static + live (live is reported as SKIPPED if Manim is unavailable)
-    python3 tests/verify_skill.py --static     # static only
-    python3 tests/verify_skill.py --snippets   # static + live, and fail if Manim is unavailable
-    python3 tests/verify_skill.py --render     # everything, including the render smoke tests
+    python3 tests/verify_skill.py              # static checks only (seconds; never starts Manim)
+    python3 tests/verify_skill.py --static     # same as no argument
+    python3 tests/verify_skill.py --snippets   # static + kit unit tests + every doc example executed
+    python3 tests/verify_skill.py --render     # everything above + render smoke tests
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ import argparse
 import ast
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -333,13 +335,14 @@ def check_code_syntax(root: Path, errors: List[str]) -> None:
             errors.append(f"Shell syntax error in {sh_file.relative_to(root)}: {proc.stderr.strip()}")
 
 
-def run_static_unit_tests(errors: List[str]) -> int:
+def run_static_unit_tests(errors: List[str]) -> Tuple[int, List[str]]:
+    """Run tests/test_static.py in-process. Returns (tests run, ["test id: skip reason", ...])."""
     suite = unittest.defaultTestLoader.discover(str(Path(__file__).resolve().parent), pattern="test_static.py")
     stream = io.StringIO()
     result = unittest.TextTestRunner(stream=stream, verbosity=1).run(suite)
     if not result.wasSuccessful():
         errors.append("tests/test_static.py failed:\n" + stream.getvalue())
-    return result.testsRun
+    return result.testsRun, [f"{test.id()}: {reason}" for test, reason in result.skipped]
 
 
 def run_static(root: Path, errors: List[str], with_unit_tests: bool = True) -> None:
@@ -350,14 +353,16 @@ def run_static(root: Path, errors: List[str], with_unit_tests: bool = True) -> N
     check_banned_patterns(root, errors)
     python_count, skipped = check_doc_blocks(root, errors)
     check_code_syntax(root, errors)
-    unit_tests = run_static_unit_tests(errors) if with_unit_tests else 0
+    unit_tests, unit_skips = run_static_unit_tests(errors) if with_unit_tests else (0, [])
     for block in skipped:
         print(f"  [NOTE] excluded from execution by marker: {block.ref} — {block.skip_reason}")
+    for skip in unit_skips:
+        print(f"  [SKIP] {skip}")
     if not errors:
         print(
             f"  [PASS] Static checks passed (version={version}, references={ref_count}, "
             f"python blocks={python_count} parsed and linted, marker-excluded={len(skipped)}, "
-            f"static unit tests={unit_tests})."
+            f"static unit tests={unit_tests}, skipped={len(unit_skips)})."
         )
 
 
@@ -436,12 +441,13 @@ def run_doc_snippets(errors: List[str]) -> None:
 # ---------------------------------------------------------------------------
 
 
-def render_scene(script: Path, scene: str, media_dir: Path) -> Tuple[Optional[Path], str]:
+def render_scene(script: Path, scene: str, media_dir: Path, env: Optional[dict] = None) -> Tuple[Optional[Path], str]:
     proc = subprocess.run(
         ["bash", str(RUN_MANIM), "-ql", "--media_dir", str(media_dir), str(script), scene],
         capture_output=True,
         text=True,
         timeout=3600,
+        env={**os.environ, **env} if env else None,
     )
     output = proc.stdout[-2500:] + "\n" + proc.stderr[-2500:]
     if proc.returncode != 0:
@@ -498,6 +504,11 @@ def run_render_smoke(errors: List[str]) -> None:
         if not status:
             errors.append(f"Could not query Korean TeX status:\n{probe.stdout}\n{probe.stderr}")
             return
+        # 4. Narration scene: independent of LaTeX, so it runs whether or not Korean TeX exists.
+        run_narration_smoke(errors, tmp_path, media_dir)
+        if errors:
+            return
+
         if status.group(1) != "1":
             print(f"  [SKIP] KoreanTexSmokeScene not rendered — {status.group(2)}")
             return
@@ -512,6 +523,56 @@ def run_render_smoke(errors: List[str]) -> None:
         print(f"  [PASS] Rendered {mp4.name} ({mp4.stat().st_size // 1024} KB) — {m.group(1).strip()}")
 
 
+def run_narration_smoke(errors: List[str], tmp_path: Path, media_dir: Path) -> None:
+    """Render the narration scene with a synthetic tone + SRT (no TTS service is contacted) and
+    check what Manim wrote: an audio stream in the MP4 and the cues, shifted to scene time, in the .srt."""
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import qa_frames
+
+    tone = tmp_path / "narration_tone.wav"
+    srt_in = tmp_path / "narration_in.srt"
+    make_tone = subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=3.4", str(tone)],
+        capture_output=True,
+        text=True,
+    )
+    if make_tone.returncode != 0:
+        errors.append(f"Could not create the synthetic narration tone with ffmpeg:\n{make_tone.stderr}")
+        return
+    srt_in.write_text(
+        "1\n00:00:00,200 --> 00:00:01,700\n첫째 문장입니다.\n\n2\n00:00:01,900 --> 00:00:03,400\n둘째 문장입니다.\n",
+        encoding="utf-8",
+    )
+    mp4, output = render_scene(
+        REPO_ROOT / "examples" / "smoke_narration_sync.py",
+        "NarrationSyncSmokeScene",
+        media_dir,
+        env={"NARRATION_AUDIO": str(tone), "NARRATION_SRT": str(srt_in)},
+    )
+    if mp4 is None:
+        errors.append(f"Narration smoke render failed:\n{output}")
+        return
+    if "NARRATION_SCENE_OK cues=2" not in output:
+        errors.append(f"NarrationSyncSmokeScene rendered but did not report its narration:\n{output}")
+        return
+    meta = qa_frames.probe_video(mp4)
+    if not meta["has_audio"]:
+        errors.append(f"{mp4.name} has no audio stream although add_sound() was called.")
+        return
+    srt_out = mp4.with_suffix(".srt")
+    written = srt_out.read_text(encoding="utf-8") if srt_out.is_file() else ""
+    # The narration starts after the 0.8 s opening play, so every cue is shifted by 0.8 s.
+    expected = ["00:00:01,000 --> 00:00:02,500", "첫째 문장입니다.", "00:00:02,700 --> 00:00:04,200", "둘째 문장입니다."]
+    missing = [item for item in expected if item not in written]
+    if missing:
+        errors.append(f"{srt_out.name} is missing {missing}; it contains:\n{written}")
+        return
+    if meta["duration_sec"] < 4.2:
+        errors.append(f"{mp4.name} lasts {meta['duration_sec']} s, shorter than the narration it carries.")
+        return
+    print(f"  [PASS] Rendered {mp4.name} ({mp4.stat().st_size // 1024} KB) — audio stream present, 2 cues at scene time in {srt_out.name}")
+
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
@@ -519,26 +580,21 @@ def run_render_smoke(errors: List[str]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify manim-video-skill: static checks, executed doc examples, optional render.")
-    parser.add_argument("--static", action="store_true", help="static checks only (never start Manim)")
-    parser.add_argument("--snippets", action="store_true", help="require the live stage (kit tests + doc examples); fail if Manim is unavailable")
+    parser.add_argument("--static", action="store_true", help="static checks only — the default; kept so the intent can be spelled out")
+    parser.add_argument("--snippets", action="store_true", help="also run the kit unit tests and execute every doc example against Manim")
     parser.add_argument("--render", action="store_true", help="also render the example scenes and build a contact sheet (implies --snippets)")
     args = parser.parse_args()
     if args.static and (args.snippets or args.render):
         parser.error("--static cannot be combined with --snippets or --render")
 
     errors: List[str] = []
-    skipped_stages: List[str] = []
     run_static(REPO_ROOT, errors)
 
-    if not args.static and not errors:
+    live = args.snippets or args.render
+    if live and not errors:
         version = manim_version()
         if version is None:
-            message = "Manim is not importable through scripts/run_manim.sh"
-            if args.snippets or args.render:
-                errors.append(f"{message}; the live stage was requested and cannot run.")
-            else:
-                skipped_stages.append(f"live stage (kit tests + doc examples) — {message}")
-                print(f"  [SKIP] Live stage not run — {message}. Nothing was executed against Manim.")
+            errors.append("Manim is not importable through scripts/run_manim.sh; --snippets / --render cannot run.")
         else:
             print(f"Running live checks against Manim CE {version} (no video is rendered)...")
             run_kit_tests(errors)
@@ -553,10 +609,10 @@ def main() -> int:
             print(f"  - {err}", file=sys.stderr)
         return 1
 
-    if skipped_stages:
-        print("\nSTATIC CHECKS PASSED; NOT RUN: " + "; ".join(skipped_stages))
-    else:
+    if live:
         print("\nALL CHECKS PASSED.")
+    else:
+        print("\nSTATIC CHECKS PASSED. (Nothing was executed against Manim — add --snippets or --render for that.)")
     return 0
 
 

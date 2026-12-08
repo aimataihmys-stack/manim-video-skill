@@ -12,9 +12,11 @@ purpose: update references/equations.md together with them.
 
 from __future__ import annotations
 
+import atexit
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -48,10 +50,14 @@ from manim import (  # noqa: E402
     Graph,
     Group,
     ManimColor,
+    MarkupText,
     MathTex,
+    MovingCameraScene,
+    NumberPlane,
     Rotating,
     Scene,
     Sector,
+    SingleStringMathTex,
     Square,
     Tex,
     TexTemplate,
@@ -73,7 +79,10 @@ import manim_kit as kit  # noqa: E402
 import doc_snippets  # noqa: E402
 import tex_doctor  # noqa: E402
 
+START_DIR = os.getcwd()
 WORKDIR = Path(tempfile.mkdtemp(prefix="manim_skill_kit_tests_"))
+atexit.register(shutil.rmtree, WORKDIR, ignore_errors=True)  # registered first, so it runs after the chdir below
+atexit.register(os.chdir, START_DIR)
 config.media_dir = str(WORKDIR / "media")
 config.verbosity = "CRITICAL"
 config.dry_run = True
@@ -629,6 +638,26 @@ class MathHelperTests(unittest.TestCase):
         self.assertIn("follows '('", kit.lint_double_braces(r"({{C}}")[0])
         self.assertIn("never closed", kit.lint_double_braces(r"{{a} + b")[0])
 
+    def test_non_part_mobjects_are_rejected_like_transform_matching_tex_rejects_them(self):
+        # Review #6: these inputs make TransformMatchingTex raise AssertionError; the kit used to
+        # return glyph placeholders (['', '', '']) or silently drop the Text.
+        single_a, single_b = SingleStringMathTex("a + b"), SingleStringMathTex("b + a")
+        mixed = Group(MathTex("a", "+", "b"), Text("hi", font=kit.pick_mono_font()))
+        target = MathTex("a", "+", "b")
+        for source, destination in ((single_a, single_b), (mixed, target)):
+            with self.assertRaises(AssertionError):
+                TransformMatchingTex(source, destination)
+            with self.assertRaises(kit.MathTexSplitError):
+                kit.tex_match_report(source, destination)
+            with self.assertRaises(kit.MathTexSplitError):
+                kit.mathtex_parts(source)
+        with self.assertRaises(kit.MathTexSplitError):
+            kit.assert_mathtex_parts(single_a, ["a + b"])
+        # Groups made only of MathTex / Tex stay valid, nested or not.
+        nested = Group(MathTex("x", "+", "y"), VGroup(MathTex("z"), Tex("text")))
+        self.assertEqual(kit.mathtex_parts(nested), ["x", "+", "y", "z", "text"])
+        TransformMatchingTex(nested, MathTex("x", "+", "y", "z", "text"))
+
     def test_tex_match_report_looks_through_groups_and_prints(self):
         a = MathTex("x", "+", "y")
         b = MathTex("y", "+", "z")
@@ -651,16 +680,35 @@ class KoreanTexTemplateTests(unittest.TestCase):
         tpl = kit.korean_tex_template()
         self.assertEqual((tpl.tex_compiler, tpl.output_format), ("xelatex", ".xdv"))
         self.assertIn(r"\usepackage{kotex}", tpl.preamble)
+        self.assertNotIn("DisableLigatures", tpl.preamble)  # never built on TexTemplateLibrary.default
         picked = kit.pick_font(kit.KOREAN_FONT_CANDIDATES, fallback="")
         if picked:
-            self.assertIn(r"\IfFontExistsTF{%s}{\setmainhangulfont{%s}\setsanshangulfont{%s}}{}" % (picked, picked, picked), tpl.preamble)
+            self.assertIn(r"\IfFontExistsTF{%s}{\setmainhangulfont{%s}}{}" % (picked, picked), tpl.preamble)
+            self.assertIn(r"\IfFontExistsTF{%s}{\setsanshangulfont{%s}}{}" % (picked, picked), tpl.preamble)
         plain = kit.korean_tex_template(font=False)
         self.assertNotIn("hangulfont", plain.preamble)
         named = kit.korean_tex_template(font="Some Family", preamble=[r"\usepackage{mathrsfs}"])
         self.assertIn(r"\setmainhangulfont{Some Family}", named.preamble)
+        self.assertIn(r"\setsanshangulfont{Some Family}", named.preamble)
         self.assertTrue(named.preamble.rstrip().endswith(r"\usepackage{mathrsfs}"))
         with self.assertRaises(ValueError):
             kit.korean_tex_template(font="Bad}Name")
+
+    def test_sans_hangul_font_can_follow_differ_or_stay_default(self):
+        no_sans = kit.korean_tex_template(font="Main Family", sans=False)
+        self.assertIn(r"\setmainhangulfont{Main Family}", no_sans.preamble)
+        self.assertNotIn("setsanshangulfont", no_sans.preamble)
+        other = kit.korean_tex_template(font="Main Family", sans="Sans Family")
+        self.assertIn(r"\IfFontExistsTF{Sans Family}{\setsanshangulfont{Sans Family}}{}", other.preamble)
+        only_sans = kit.korean_tex_template(font=False, sans="Sans Family")
+        self.assertNotIn("setmainhangulfont", only_sans.preamble)
+        self.assertIn(r"\setsanshangulfont{Sans Family}", only_sans.preamble)
+        with self.assertRaises(ValueError):
+            kit.korean_tex_template(sans="Bad%Name")
+
+    def test_tex_font_size_applies_the_measured_ratio(self):
+        self.assertAlmostEqual(kit.tex_font_size(28), 28 * kit.TEX_PANGO_SIZE_RATIO)
+        self.assertAlmostEqual(kit.TEX_PANGO_SIZE_RATIO, 1.338)
 
     def test_use_korean_tex_reports_a_missing_toolchain(self):
         original_which = shutil.which
@@ -685,6 +733,33 @@ class KoreanTexTemplateTests(unittest.TestCase):
             shutil.which = original_which
             kit.korean_tex_status.cache_clear()
             config.tex_template = original_template
+
+
+    def test_korean_tex_status_needs_the_xetex_backend_too(self):
+        # Review, suspected gap: kotex.sty (cjk-ko) can be installed without xetexko.sty (xetexko).
+        original_run, original_which = kit.subprocess.run, shutil.which
+        asked = []
+
+        def fake_run(cmd, *args, **kwargs):
+            asked.append(cmd[1])
+            found = cmd[1] == "kotex.sty"
+            return kit.subprocess.CompletedProcess(cmd, 0 if found else 1, stdout="/tex/kotex.sty\n" if found else "", stderr="")
+
+        try:
+            shutil.which = lambda name, *a, **k: f"/fake/bin/{name}"
+            kit.subprocess.run = fake_run
+            kit.korean_tex_status.cache_clear()
+            available, detail = kit.korean_tex_status()
+            self.assertFalse(available)
+            self.assertIn("xetexko.sty", detail)
+            self.assertEqual(asked, ["kotex.sty", "xetexko.sty"])
+            with self.assertRaises(kit.KoreanTexUnavailable) as ctx:
+                kit.use_korean_tex()
+            self.assertIn("xetexko", str(ctx.exception))
+        finally:
+            kit.subprocess.run, shutil.which = original_run, original_which
+            kit.korean_tex_status.cache_clear()
+        self.assertEqual(kit.korean_tex_status()[0], KOREAN_TEX_OK)
 
 
 @needs_korean_tex
@@ -719,6 +794,15 @@ class KoreanTexRenderTests(unittest.TestCase):
         # ... and an unknown family silently falls back to the kotex default instead of failing.
         self.assertTrue(same_outline(missing, default))
         self.assertAlmostEqual(missing.width, default.width, places=6)
+
+    def test_sans_hangul_follows_the_main_font_unless_told_otherwise(self):
+        picked = kit.pick_font(kit.KOREAN_FONT_CANDIDATES, fallback="")
+        if not picked:
+            self.skipTest("no candidate Korean font installed for Pango")
+        same = kit.korean_tex_template()
+        self.assertTrue(same_outline(Tex(r"\textsf{가}", tex_template=same), Tex("가", tex_template=same)))
+        default_sans = kit.korean_tex_template(sans=False)  # \textsf falls back to kotex's own sans (UnDotum)
+        self.assertFalse(same_outline(Tex(r"\textsf{가}", tex_template=default_sans), Tex("가", tex_template=default_sans)))
 
     def test_unguarded_missing_font_fails_which_is_why_the_guard_exists(self):
         tpl = kit.korean_tex_template(font=False, preamble=[r"\setmainhangulfont{No Such Font XYZ 123}"])
@@ -832,12 +916,36 @@ class TexDoctorLiveTests(unittest.TestCase):
                 diagnosis, _ = self.diagnose_failure(build)
                 self.assertIn(rule, diagnosis.rules, tex_doctor.format_report(diagnosis))
 
+    def test_split_before_multicolumn_is_the_same_rule_as_before_hline(self):
+        # "! Misplaced \\omit." — the \\multicolumn twin of the \\hline case above.
+        diagnosis, _ = self.diagnose_failure(
+            lambda: MathTex(r"\begin{array}{cc} a & b \\", r"\multicolumn{2}{c}{x} \end{array}")
+        )
+        self.assertIn("split-before-rule", diagnosis.rules, tex_doctor.format_report(diagnosis))
+        self.assertTrue(any("Misplaced \\omit" in finding.message for finding in diagnosis.findings))
+
     def test_second_isolation_cut_and_form_feed_variants(self):
         diagnosis, _ = self.diagnose_failure(lambda: MathTex(r"\left( g \right)", substrings_to_isolate=["g"]))
         self.assertIn("isolation-cut-command", diagnosis.rules)
         self.assertIn(r"\ri", diagnosis.findings[0].cause)
         diagnosis, _ = self.diagnose_failure(lambda: MathTex("\frac{1}{2}"))
         self.assertIn("nonraw-string", diagnosis.rules)
+
+    def test_reviewed_blind_spots_against_real_failures(self):
+        # Review #1: isolation cut inside Tex(...) (center environment, no <argument> wrapper).
+        diagnosis, _ = self.diagnose_failure(lambda: Tex(r"\frac{a}{b}", substrings_to_isolate=["a"]))
+        self.assertEqual(diagnosis.rules, ["isolation-cut-command"], tex_doctor.format_report(diagnosis))
+        # Review #2: a comment that starts right after a line break.
+        diagnosis, message = self.diagnose_failure(lambda: MathTex(r"x = 1 \\% comment"))
+        self.assertIn("does not support converting", message)
+        self.assertTrue(any("unescaped '%'" in note for note in diagnosis.notes), diagnosis.notes)
+
+    @unittest.skipUnless(shutil.which("xelatex"), "xelatex not on PATH")
+    def test_nonraw_string_under_xelatex(self):
+        # Review #7: XeTeX reports "Text line contains an invalid character" for the same mistake.
+        xelatex = TexTemplate(tex_compiler="xelatex", output_format=".xdv")
+        diagnosis, _ = self.diagnose_failure(lambda: MathTex("\beta", tex_template=xelatex))
+        self.assertEqual(diagnosis.rules, ["nonraw-string"], tex_doctor.format_report(diagnosis))
 
     def test_unescaped_percent_is_found_in_the_source_when_latex_reports_no_error(self):
         diagnosis, message = self.diagnose_failure(lambda: MathTex(r"50% of x"))
@@ -863,6 +971,334 @@ class TexDoctorLiveTests(unittest.TestCase):
         # Documented in equations.md / troubleshooting.md: "\nabla" compiles and draws the wrong glyphs.
         self.assertEqual(glyphs(MathTex("\nabla f")), 5)  # a, b, l, a, f
         self.assertEqual(glyphs(MathTex(r"\nabla f")), 2)
+
+
+# ---------------------------------------------------------------------------
+# Version policy
+# ---------------------------------------------------------------------------
+
+
+class VersionPolicyTests(unittest.TestCase):
+    def test_classification(self):
+        expected = {
+            "0.22.1": "ok", "0.22.0": "ok", "0.21.0": "ok", "0.20.1": "ok",
+            "0.20.0": "too_old", "0.19.2": "too_old", "0.18.1": "too_old",
+            "0.23.0": "newer", "1.0.0": "newer",
+            "0.30.0a1": "prerelease", "0.22.2rc1": "prerelease", "0.23.0.dev0": "prerelease",
+            "not-a-version": "unknown",
+        }
+        for version, status in expected.items():
+            with self.subTest(version=version):
+                got, message = kit.manim_version_status(version)
+                self.assertEqual(got, status)
+                self.assertTrue(message)
+
+    def test_setup_sh_applies_the_same_policy(self):
+        setup = REPO_ROOT / "scripts" / "setup.sh"
+        for version in ("0.22.1", "0.22.0", "0.21.0", "0.20.1", "0.20.0", "0.19.2", "0.23.0", "1.0.0",
+                        "0.30.0a1", "0.22.2rc1", "0.23.0.dev0", "not-a-version"):
+            with self.subTest(version=version):
+                proc = subprocess.run(["bash", str(setup), "--classify-version", version], capture_output=True, text=True)
+                self.assertEqual(proc.stdout.strip(), kit.manim_version_status(version)[0])
+
+    def test_installed_version_and_documented_range(self):
+        status, _ = kit.manim_version_status()
+        self.assertEqual(status, kit.manim_version_status(manim.__version__)[0])
+        skill = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn(f"v{kit.MIN_MANIM_VERSION}", skill)
+        self.assertIn(f"v{kit.VERIFIED_MANIM_VERSION}", skill)
+
+
+# ---------------------------------------------------------------------------
+# Hangul inside formulas
+# ---------------------------------------------------------------------------
+
+
+class HangulFormulaTests(unittest.TestCase):
+    def setUp(self):
+        self.original_template = config.tex_template
+
+    def tearDown(self):
+        config.tex_template = self.original_template
+
+    def test_count_hangul(self):
+        self.assertEqual(kit.count_hangul("기울기 = m"), 3)
+        self.assertEqual(kit.count_hangul("x의 증가량 ㄱㅏ"), 6)
+        self.assertEqual(kit.count_hangul("slope 123 漢字 かな"), 0)
+
+    def test_wrap_hangul_in_text(self):
+        cases = {
+            r"기울기 = m": r"\text{기울기} = m",
+            r"\text{기울기} = m": r"\text{기울기} = m",
+            r"(x \ge 0일 때)": r"(x \ge 0\text{일 때})",
+            r"x의 증가량 \Delta x": r"x\text{의 증가량} \Delta x",
+            r"\frac{세로}{가로}": r"\frac{\text{세로}}{\text{가로}}",
+            r"{{기울기}} = m": r"{{\text{기울기}}} = m",
+            r"\mathrm{합} + \textbf{굵은 글} + \mbox{상자 글}": r"\mathrm{\text{합}} + \textbf{굵은 글} + \mbox{상자 글}",
+            r"\text{이미 감싼 {중첩} 글} + 밖": r"\text{이미 감싼 {중첩} 글} + \text{밖}",
+            r"\{가\}": r"\{\text{가}\}",
+            r"a + b": r"a + b",
+            "": "",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                wrapped = kit.wrap_hangul_in_text(source)
+                self.assertEqual(wrapped, expected)
+                self.assertEqual(kit.wrap_hangul_in_text(wrapped), expected)  # idempotent
+
+    def test_ko_mathtex_refuses_pdflatex_before_compiling(self):
+        self.assertEqual(config.tex_template.tex_compiler, "latex")
+        with self.assertRaises(kit.KoreanTexUnavailable) as ctx:
+            kit.ko_mathtex(r"기울기 = m")
+        self.assertIn("use_korean_tex()", str(ctx.exception))
+        self.assertEqual(glyphs(kit.ko_mathtex(r"a + b")), 3)  # no Hangul: an ordinary MathTex
+
+    @needs_korean_tex
+    def test_ko_mathtex_renders_hangul_that_plain_mathtex_drops(self):
+        kit.use_korean_tex()
+        self.assertEqual(glyphs(MathTex(r"기울기 = m")), 2)  # the silent failure
+        self.assertEqual(glyphs(kit.ko_mathtex(r"기울기 = m")), 5)
+        eq = kit.ko_mathtex(r"기울기", "=", r"\frac{", "세로", "}{", "가로", "}")
+        self.assertEqual(parts(eq), [r"\text{기울기}", "=", r"\frac{", r"\text{세로}", "}{", r"\text{가로}", "}"])
+        self.assertEqual([glyphs(p) for p in eq], [3, 1, 0, 2, 1, 2, 0])
+        cases = kit.ko_mathtex(r"f(x) = \begin{cases} x^2 & (x \ge 0일 때) \\ -x^2 & (x < 0\text{일 때}) \end{cases}")
+        plain = MathTex(r"f(x) = \begin{cases} x^2 & (x \ge 0) \\ -x^2 & (x < 0) \end{cases}")
+        self.assertEqual(glyphs(cases) - glyphs(plain), 4)
+
+    @needs_korean_tex
+    def test_ko_mathtex_keeps_the_callers_isolation_and_adds_no_parts(self):
+        kit.use_korean_tex()
+        eq = kit.ko_mathtex(r"기울기 = \frac{a}{b}", substrings_to_isolate=["b"], tex_to_color_map={"=": RED})
+        self.assertEqual(len(eq), 1)
+        eq.set_color_by_tex("b", BLUE)
+        colors = [hexcolor(g) for g in eq.family_members_with_points()]
+        self.assertEqual(colors.count(ManimColor(BLUE).to_hex().upper()), 1)
+        self.assertEqual(colors.count(ManimColor(RED).to_hex().upper()), 1)
+        eq.set_color_by_tex(r"\text{기울기}", GREEN)  # the Hangul group is addressable as a key too
+        self.assertEqual([hexcolor(g) for g in eq.family_members_with_points()].count(ManimColor(GREEN).to_hex().upper()), 3)
+
+    @unittest.skipUnless(shutil.which("xelatex"), "xelatex not on PATH")
+    def test_ko_mathtex_raises_when_hangul_compiles_but_does_not_render(self):
+        no_kotex = TexTemplate(tex_compiler="xelatex", output_format=".xdv")  # xelatex without a Hangul font
+        with self.assertRaises(kit.HangulDroppedError) as ctx:
+            kit.ko_mathtex(r"기울기 = m", tex_template=no_kotex)
+        self.assertIn(r"\text{기울기}", str(ctx.exception))
+        self.assertIn("0 glyph", str(ctx.exception))
+        unchecked = kit.ko_mathtex(r"기울기 = m", tex_template=no_kotex, check=False)
+        self.assertEqual(glyphs(unchecked), 2)  # the Hangul really is gone; check=True is what notices
+
+
+# ---------------------------------------------------------------------------
+# check_layout
+# ---------------------------------------------------------------------------
+
+
+class LayoutCheckTests(unittest.TestCase):
+    def setUp(self):
+        self.original_template = config.tex_template
+
+    def tearDown(self):
+        config.tex_template = self.original_template
+
+    def kinds(self, issues):
+        return [issue.kind for issue in issues]
+
+    def test_clean_classroom_layout_has_no_issues(self):
+        title = kit.korean_text("제목", size=40).to_edge(UP, buff=0.3)
+        card = kit.info_card("카드", ["한 줄", "두 줄"]).to_edge(RIGHT, buff=0.36)
+        caption = kit.caption_card("자막입니다.")
+        self.assertEqual(kit.check_layout([title, card, caption], no_overlap=[title, card, caption]), [])
+
+    def test_off_frame_and_margin(self):
+        off = kit.korean_text("화면 밖").move_to(RIGHT * 7.2)
+        tight = kit.korean_text("가장자리").to_edge(LEFT, buff=0.1)
+        fine = kit.korean_text("괜찮음").to_edge(LEFT, buff=0.3)
+        issues = kit.check_layout([off, tight, fine])
+        self.assertEqual(self.kinds(issues), ["off_frame", "margin"])
+        self.assertIs(issues[0].mobjects[0], off)
+        self.assertIn("right by", issues[0].message)
+        self.assertIn("화면 밖", issues[0].message)
+        self.assertIs(issues[1].mobjects[0], tight)
+        self.assertEqual(kit.check_layout([tight], margin=0.05), [])
+        self.assertEqual(self.kinds(kit.check_layout([fine], margin=0.5)), ["margin"])
+        top = kit.korean_text("위").move_to(UP * 4.2)
+        self.assertIn("top by", kit.check_layout([top])[0].message)
+
+    def test_overlap_only_between_the_mobjects_named(self):
+        a = kit.label_box("가로 2")
+        b = kit.label_box("세로 1").move_to(a.get_center() + RIGHT * 0.3)
+        far = kit.label_box("멀리").shift(UP * 2)
+        touching = kit.label_box("붙음").next_to(a, RIGHT, buff=0)
+        issues = kit.check_layout([], no_overlap=[a, b, far])
+        self.assertEqual(self.kinds(issues), ["overlap"])
+        self.assertEqual(set(map(id, issues[0].mobjects)), {id(a), id(b)})
+        self.assertEqual(kit.check_layout([], no_overlap=[a, far, touching]), [])
+        self.assertEqual(kit.check_layout([a, b]), [])  # targets alone are never compared with each other
+        barely = kit.label_box("살짝").next_to(a, RIGHT, buff=-0.01)
+        self.assertEqual(kit.check_layout([], no_overlap=[a, barely]), [])  # inside the default tolerance
+        self.assertEqual(self.kinds(kit.check_layout([], no_overlap=[a, barely], overlap_tolerance=0.0)), ["overlap"])
+
+    def test_missing_glyph_boxes_are_reported_and_real_text_is_not(self):
+        # Pango with font fallback switched off draws the same hex boxes a machine without a Korean font shows.
+        tofu = MarkupText('<span fallback="false">한글수식</span>', font="Menlo")
+        if glyphs(tofu) != 20:
+            self.skipTest(f"this Pango build did not draw hex boxes for missing glyphs ({glyphs(tofu)} paths)")
+        issues = kit.check_layout([tofu])
+        self.assertEqual(self.kinds(issues), ["tofu"])
+        self.assertIn("4 missing-glyph", issues[0].message)
+        real = [
+            kit.korean_text("한글 수식과 English 123"),
+            Text("abcd efgh ijkl 0123 4567", font=kit.pick_mono_font()),
+            Text("□□□□ㅁㅁㅁㅁ口口", font=kit.pick_korean_font()),
+            MarkupText('중요한 <b>핵심</b> 확인', font=kit.pick_korean_font()),
+        ]
+        self.assertEqual(kit.check_layout(real), [])
+        self.assertEqual(kit.check_layout([tofu], check_text=False), [])
+
+    @needs_korean_tex
+    def test_silently_empty_korean_formulas_are_reported(self):
+        kit.use_korean_tex()
+        axes = Axes()
+        empty = axes.get_x_axis_label("시간")
+        self.assertEqual(self.kinds(kit.check_layout([empty])), ["empty_text"])
+        dropped = MathTex(r"기울기 = m")
+        issues = kit.check_layout([VGroup(Square(), dropped)])  # found inside groups too
+        self.assertEqual(self.kinds(issues), ["hangul_dropped"])
+        self.assertIs(issues[0].mobjects[0], dropped)
+        # With many other glyphs a count cannot show the loss; the source can (Hangul in math mode).
+        crowded = MathTex(r"f(x) = \begin{cases} x^2 & (x \ge 0일 때) \\ -x^2 & (x < 0일 때) \end{cases}")
+        self.assertGreater(glyphs(crowded), kit.count_hangul(crowded.tex_string))
+        issues = kit.check_layout([crowded])
+        self.assertEqual(self.kinds(issues), ["hangul_dropped"])
+        self.assertIn("4 Hangul character(s) in math mode", issues[0].message)
+        self.assertEqual(self.kinds(kit.check_layout([Tex(r"$기울기 = m$ 입니다")])), ["hangul_dropped"])
+        good = [
+            kit.ko_mathtex(r"기울기 = m"),
+            kit.ko_mathtex(r"f(x) = \begin{cases} x^2 & (x \ge 0일 때) \\ -x^2 & (x < 0일 때) \end{cases}"),
+            Tex(r"기울기 $m$ 은 \$5 가 아니라 $\frac{1}{2}$"),
+            MathTex(r"\text{기울기} = \mbox{비율}"),
+            axes.get_x_axis_label(kit.korean_text("시간", size=24)),
+            MathTex("a^2"),
+        ]
+        self.assertEqual([i for i in kit.check_layout(good) if i.kind in ("empty_text", "hangul_dropped")], [])
+
+    def test_scene_input_uses_top_level_mobjects_and_honors_ignore(self):
+        scene = dry_scene()
+        plane = NumberPlane()
+        title = kit.korean_text("제목").to_edge(UP, buff=0.3)
+        off = kit.korean_text("화면 밖").move_to(RIGHT * 7.2)
+        scene.add(plane, title, off)
+        self.assertEqual(self.kinds(kit.check_layout(scene, ignore=[plane])), ["off_frame"])
+        self.assertIn("NumberPlane", " ".join(i.message for i in kit.check_layout(scene)))  # why targets should be chosen
+        self.assertEqual(self.kinds(kit.check_layout(off)), ["off_frame"])  # a single mobject works as well
+
+    def test_moving_camera_frame_is_the_reference(self):
+        scene = dry_scene(MovingCameraScene)
+        label = kit.korean_text("확대 대상", size=20).move_to(RIGHT * 5)
+        scene.add(label)
+        self.assertEqual(kit.check_layout(scene), [])
+        scene.camera.frame.set(width=4).move_to(label)
+        self.assertEqual(kit.check_layout(scene), [])
+        scene.camera.frame.move_to(LEFT * 3)
+        self.assertEqual(self.kinds(kit.check_layout(scene)), ["off_frame"])
+
+    def test_raise_on_issue(self):
+        off = kit.korean_text("화면 밖").move_to(RIGHT * 7.2)
+        with self.assertRaises(kit.LayoutError) as ctx:
+            kit.check_layout([off], raise_on_issue=True)
+        self.assertIn("[off_frame]", str(ctx.exception))
+        self.assertEqual(kit.check_layout([kit.korean_text("가운데")], raise_on_issue=True), [])
+
+
+# ---------------------------------------------------------------------------
+# Narration helpers
+# ---------------------------------------------------------------------------
+
+
+class NarrationTests(unittest.TestCase):
+    SRT = "1\n00:00:00,100 --> 00:00:01,600\n첫 문장입니다.\n\n2\n00:00:01,800 --> 00:00:03,250\n둘째 문장,\n두 줄.\n"
+
+    def test_read_srt_text_and_file(self):
+        expected = [kit.SrtCue(0.1, 1.6, "첫 문장입니다."), kit.SrtCue(1.8, 3.25, "둘째 문장,\n두 줄.")]
+        self.assertEqual(kit.read_srt(self.SRT), expected)
+        self.assertEqual(kit.read_srt(self.SRT.replace("\n", "\r\n")), expected)
+        path = WORKDIR / "narration.srt"
+        path.write_text("\ufeff" + self.SRT, encoding="utf-8")
+        self.assertEqual(kit.read_srt(path), expected)
+        self.assertEqual(kit.read_srt(str(path)), expected)
+
+    def test_read_srt_tolerates_variants_and_skips_broken_blocks(self):
+        text = (
+            "00:01:02.5 --> 00:01:04.25\nno index line, dot separator\n\n"
+            "7\nnot a timing line\ntext\n\n"
+            "8\n00:00:05,000 --> 00:00:04,000\nends before it starts\n\n"
+            "9\n01:00:00,000 --> 01:00:01,000\n\n"
+            "10\n01:00:02,000 --> 01:00:03,000\nlast\n"
+        )
+        self.assertEqual(kit.read_srt(text), [kit.SrtCue(62.5, 64.25, "no index line, dot separator"), kit.SrtCue(3602.0, 3603.0, "last")])
+        self.assertEqual(kit.read_srt(""), [])
+
+    def test_add_narration_puts_cues_on_the_scene_timeline(self):
+        scene = dry_scene()
+        scene.wait(2.0)
+        length = kit.add_narration(scene, srt=self.SRT, delay=0.5)
+        self.assertAlmostEqual(length, 3.25)
+        recorded = [(c.start.total_seconds(), c.end.total_seconds(), c.content) for c in scene.renderer.file_writer.subcaptions]
+        self.assertEqual(len(recorded), 2)
+        self.assertAlmostEqual(recorded[0][0], 2.0 + 0.5 + 0.1)
+        self.assertAlmostEqual(recorded[0][1], 2.0 + 0.5 + 1.6)
+        self.assertAlmostEqual(recorded[1][0], 2.0 + 0.5 + 1.8)
+        self.assertEqual(recorded[1][2], "둘째 문장,\n두 줄.")
+
+    def test_add_narration_accepts_cues_and_nothing(self):
+        scene = dry_scene()
+        self.assertEqual(kit.add_narration(scene), 0.0)
+        self.assertEqual(kit.add_narration(scene, srt=[kit.SrtCue(0.0, 1.0, "하나"), kit.SrtCue(1.0, 2.5, "둘")]), 2.5)
+        self.assertEqual(len(scene.renderer.file_writer.subcaptions), 2)
+        # Manim adds no sound while animations are skipped, so a dry scene accepts any path.
+        self.assertEqual(kit.add_narration(scene, audio=WORKDIR / "not_rendered.mp3", srt=self.SRT), 3.25)
+
+
+# ---------------------------------------------------------------------------
+# Launcher + tex_doctor on a real failing render, and temp-dir hygiene (nested launcher runs)
+# ---------------------------------------------------------------------------
+
+
+class NestedLauncherTests(unittest.TestCase):
+    LAUNCHER = REPO_ROOT / "scripts" / "run_manim.sh"
+
+    def launch(self, *args, cwd=None, **env):
+        full_env = dict(os.environ)
+        full_env.update(env)
+        return subprocess.run(["bash", str(self.LAUNCHER), *args], capture_output=True, text=True, env=full_env,
+                              cwd=str(cwd or WORKDIR), timeout=900)
+
+    def test_failed_real_render_gets_the_latex_diagnosis_on_stderr(self):
+        project = Path(tempfile.mkdtemp(prefix="doctor_render_", dir=WORKDIR))
+        (project / "broken.py").write_text(
+            "from manim import *\n\n\nclass Broken(Scene):\n    def construct(self):\n"
+            "        self.add(MathTex(r\"\\text{기울기} = m\"))\n",
+            encoding="utf-8",
+        )
+        proc = self.launch("-ql", "broken.py", "Broken", cwd=project)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("tex_doctor", proc.stderr)
+        self.assertIn("korean-under-pdflatex", proc.stderr)
+        self.assertIn("use_korean_tex()", proc.stderr)
+
+        silent = self.launch("-ql", "broken.py", "Broken", cwd=project, MANIM_TEX_DOCTOR="0")
+        self.assertEqual(silent.returncode, proc.returncode)  # same exit status with and without the supervisor
+        self.assertNotIn("tex_doctor", silent.stderr)
+
+    def test_helper_scripts_leave_no_temp_dirs_behind(self):
+        # Review #9: each run used to leave a manim_skill_* folder (media/, TeX output) in the temp dir.
+        tmp = Path(tempfile.mkdtemp(prefix="tmpdir_probe_", dir=WORKDIR))
+        snippets = self.launch("--python-exec", str(TESTS_DIR / "doc_snippets.py"), "--run", "--only", "README.md", TMPDIR=str(tmp))
+        self.assertIn("DOC_SNIPPETS", snippets.stdout, snippets.stderr[-2000:])
+        self.assertEqual([p.name for p in tmp.iterdir() if p.name.startswith("manim_skill_")], [])
+        probe = self.launch("--python-exec", str(TESTS_DIR / "probe_mathtex_versions.py"), TMPDIR=str(tmp))
+        self.assertIn("separate arguments", probe.stdout, probe.stderr[-2000:])
+        self.assertEqual([p.name for p in tmp.iterdir() if p.name.startswith("manim_skill_")], [])
 
 
 # ---------------------------------------------------------------------------
@@ -913,6 +1349,7 @@ class DocSnippetRunnerTests(unittest.TestCase):
             "near-miss color": 'eq = MathTex(r"{{E}} = {{m}} {{c^2}}")\neq.set_color_by_tex("c", GREEN)\n',
             "near-miss opacity": 'eq = MathTex("a", "+", "b")\neq.set_opacity_by_tex("ab", 0.5)\n',
             "color map key": 'eq = MathTex("a^2 + b^2", tex_to_color_map={"z": RED})\n',
+            "color map method": 'eq = MathTex("a", "+", "b")\neq.set_color_by_tex_to_color_map({"nonexistent": RED})\n',
             "key_map miss": (
                 'a = MathTex(r"{{a^2}} + {{b^2}} = {{c^2}}")\nb = MathTex(r"{{a^2}} = {{c^2}} - {{b^2}}")\n'
                 'self.play(TransformMatchingTex(a, b, key_map={"+": "-"}))\n'
@@ -928,6 +1365,7 @@ class DocSnippetRunnerTests(unittest.TestCase):
     def test_the_corrected_forms_pass(self):
         result = self.run_code(
             'eq = MathTex(r"{{E}} = {{m}} {{c^2}}")\neq.set_color_by_tex("c^2", GREEN)\n'
+            'eq.set_color_by_tex_to_color_map({"E": RED, "m": BLUE})\n'
             'a = MathTex("a^2", "+", "b^2", "=", "c^2")\nb = MathTex("a^2", "=", "c^2", "-", "b^2")\n'
             'self.play(TransformMatchingTex(a, b, key_map={"+": "-"}))\n'
         )
@@ -993,6 +1431,15 @@ class DocSnippetRunnerTests(unittest.TestCase):
             kit.korean_tex_status = original
         self.assertEqual(result.status, "SKIP_ENV")  # counted and printed as skipped, never as passed
         self.assertIn("xelatex is not on PATH", result.detail)
+
+    def test_requires_directive_skips_only_when_the_optional_package_is_missing(self):
+        missing = self.run_code("import definitely_not_installed_pkg\n", requires="definitely_not_installed_pkg")
+        self.assertEqual(missing.status, "SKIP_ENV")
+        self.assertIn("MANIM_WITH=definitely_not_installed_pkg", missing.detail)
+        present = self.run_code("import numpy\nassert numpy.zeros(2).sum() == 0\n", requires="numpy")
+        self.assertEqual((present.status, present.detail), ("PASS", ""))
+        broken = self.run_code("raise RuntimeError('boom')\n", requires="numpy")
+        self.assertEqual(broken.status, "FAIL")  # an installed requirement never excuses a failure
 
     def test_every_documented_placeholder_can_be_built(self):
         ctx = self.fixtures.Context(lambda: dry_scene())

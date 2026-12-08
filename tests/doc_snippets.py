@@ -19,6 +19,7 @@ a marker on the line directly above its opening fence::
     <!-- snippet: skip="why this block cannot run here" -->
     <!-- snippet: scene=MovingCameraScene -->      (class of the implicit ``self``)
     <!-- snippet: korean-tex -->                   (activate XeLaTeX + kotex for the block)
+    <!-- snippet: requires=typst -->               (optional package; skipped and counted if missing)
 
 While blocks run, strict hooks turn the silent MathTex failures of Manim CE >= 0.20 into
 errors: a ``{{`` that does not open a group, ``set_color_by_tex`` / ``tex_to_color_map`` /
@@ -30,10 +31,13 @@ from __future__ import annotations
 
 import argparse
 import ast
+import atexit
 import contextlib
+import importlib.util
 import io
 import json
 import re
+import shutil
 import sys
 import textwrap
 import traceback
@@ -47,11 +51,13 @@ FENCE_OPEN = re.compile(r"^(\s*)(`{3,})\s*([A-Za-z0-9_+-]*)\s*$")
 MARKER = re.compile(r"^\s*<!--\s*snippet:\s*(.*?)\s*-->\s*$")
 DIRECTIVE = re.compile(r'([A-Za-z][\w-]*)(?:=("[^"]*"|[^\s;]+))?')
 
-KNOWN_DIRECTIVES = {"skip", "scene", "korean-tex"}
+KNOWN_DIRECTIVES = {"skip", "scene", "korean-tex", "requires"}
 SCENE_CLASSES = {"Scene", "MovingCameraScene", "ThreeDScene", "ZoomedScene", "LinearTransformationScene"}
 
 # Callables whose positional string arguments are LaTeX source.
-TEX_CALLS = {"MathTex", "Tex", "SingleStringMathTex", "Title", "BulletedList", "split_mathtex"}
+TEX_CALLS = {"MathTex", "Tex", "SingleStringMathTex", "Title", "BulletedList", "split_mathtex", "ko_mathtex"}
+# Methods whose first argument is a LaTeX key.
+TEX_KEY_METHODS = {"set_color_by_tex", "set_opacity_by_tex", "get_part_by_tex"}
 
 
 @dataclass
@@ -96,6 +102,8 @@ def parse_marker(text: str) -> Tuple[Dict[str, Optional[str]], List[str]]:
         errors.append("empty snippet marker")
     if "skip" in directives and not (directives["skip"] or "").strip():
         errors.append('skip needs a reason: <!-- snippet: skip="..." -->')
+    if "requires" in directives and not re.match(r"^[A-Za-z_][\w.]*$", directives["requires"] or ""):
+        errors.append("requires needs an importable module name: <!-- snippet: requires=typst -->")
     if "scene" in directives and directives["scene"] not in SCENE_CLASSES:
         errors.append(f"scene must be one of {sorted(SCENE_CLASSES)}, got {directives['scene']!r}")
     return directives, errors
@@ -201,11 +209,43 @@ def _call_name(node: ast.Call) -> str:
     return ""
 
 
+def _dict_strings(node: ast.AST, values: bool = False) -> List[ast.AST]:
+    if not isinstance(node, ast.Dict):
+        return []
+    items = [k for k in node.keys if k is not None]
+    return items + list(node.values) if values else items
+
+
+def _tex_literals(node: ast.Call) -> List[Tuple[ast.AST, bool]]:
+    """(literal node, is it a whole formula) for every LaTeX string a call receives:
+    positional formulas, isolation / color-map keys, by-tex method keys, key_map entries."""
+    name = _call_name(node)
+    found: List[Tuple[ast.AST, bool]] = []
+    if name in TEX_CALLS:
+        found.extend((arg, True) for arg in node.args)
+        for kw in node.keywords:
+            if kw.arg == "substrings_to_isolate" and isinstance(kw.value, (ast.List, ast.Tuple, ast.Set)):
+                found.extend((elt, False) for elt in kw.value.elts)
+            elif kw.arg == "tex_to_color_map":
+                found.extend((key, False) for key in _dict_strings(kw.value))
+    elif name in TEX_KEY_METHODS and node.args:
+        found.append((node.args[0], False))
+    elif name == "set_color_by_tex_to_color_map" and node.args:
+        found.extend((key, False) for key in _dict_strings(node.args[0]))
+    elif name == "TransformMatchingTex":
+        for kw in node.keywords:
+            if kw.arg == "key_map":
+                found.extend((item, False) for item in _dict_strings(kw.value, values=True))
+    return found
+
+
 def lint_tex_strings(code: str, origin: str, first_line: int = 1) -> List[str]:
     """Static problems in LaTeX string literals passed to MathTex/Tex-like calls.
 
-    * a ``{{`` that will not open a group (silently unsplit on Manim CE >= 0.20.1)
-    * a non-raw literal containing a backslash (``"\\frac"`` -> form feed + ``rac``)
+    * a non-raw literal containing a backslash (``"\\frac"`` -> form feed + ``rac``) — checked for
+      positional formulas, f-strings, ``substrings_to_isolate`` items, ``tex_to_color_map`` keys,
+      ``set_color_by_tex`` / ``set_opacity_by_tex`` keys, and ``key_map`` entries
+    * a ``{{`` in a formula that will not open a group (silently unsplit on Manim CE >= 0.20.1)
     """
     try:
         tree = ast.parse(code)
@@ -213,21 +253,23 @@ def lint_tex_strings(code: str, origin: str, first_line: int = 1) -> List[str]:
         return []  # reported separately as a syntax error
     problems: List[str] = []
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or _call_name(node) not in TEX_CALLS:
+        if not isinstance(node, ast.Call):
             continue
-        for arg in node.args:
-            if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+        for literal, is_formula in _tex_literals(node):
+            is_plain = isinstance(literal, ast.Constant) and isinstance(literal.value, str)
+            if not (is_plain or isinstance(literal, ast.JoinedStr)):
                 continue
-            where = f"{origin}:{first_line + arg.lineno - 1}"
-            segment = ast.get_source_segment(code, arg) or ""
+            where = f"{origin}:{first_line + literal.lineno - 1}"
+            segment = ast.get_source_segment(code, literal) or ""
             prefix = re.match(r"^[A-Za-z]*", segment).group(0).lower()
             if "\\" in segment and "r" not in prefix:
                 problems.append(f"{where}: LaTeX string {segment[:40]!r} is not a raw string (use r\"...\")")
-            for idx in unopened_double_braces(arg.value):
-                problems.append(
-                    f"{where}: '{{{{' at index {idx} of {arg.value[:48]!r} does not open a group "
-                    "(needs a space before it; unsplit on Manim CE >= 0.20.1)"
-                )
+            if is_plain and is_formula:  # in an f-string "{{" is a literal brace, not Manim's notation
+                for idx in unopened_double_braces(literal.value):
+                    problems.append(
+                        f"{where}: '{{{{' at index {idx} of {literal.value[:48]!r} does not open a group "
+                        "(needs a space before it; unsplit on Manim CE >= 0.20.1)"
+                    )
     return problems
 
 
@@ -257,6 +299,7 @@ def strict_hooks():
     orig_init = MathTex.__init__
     orig_set_color = MathTex.set_color_by_tex
     orig_set_opacity = MathTex.set_opacity_by_tex
+    orig_color_map = MathTex.set_color_by_tex_to_color_map
     orig_tmt_init = TransformMatchingTex.__init__
 
     def strict_init(self, *tex_strings, **kwargs):
@@ -288,6 +331,16 @@ def strict_hooks():
             )
         return orig_set_opacity(self, tex, *args, **kwargs)
 
+    def strict_color_map(self, texs_to_color_map, **kwargs):
+        # Manim's implementation walks matched_strings_and_ids itself, bypassing set_color_by_tex.
+        missing = [tex for tex in texs_to_color_map if tex not in kit._tex_keys(self)]
+        if missing:
+            raise DocLintError(
+                f"set_color_by_tex_to_color_map keys {missing} match nothing in {self.tex_string!r} "
+                f"(exact match only; available: {kit._unique(kit._tex_keys(self))})"
+            )
+        return orig_color_map(self, texs_to_color_map, **kwargs)
+
     def strict_tmt_init(self, mobject, target_mobject, *args, **kwargs):
         report = kit.tex_match_report(mobject, target_mobject, kwargs.get("key_map"))
         if not report.ok:
@@ -297,6 +350,7 @@ def strict_hooks():
     MathTex.__init__ = strict_init
     MathTex.set_color_by_tex = strict_set_color
     MathTex.set_opacity_by_tex = strict_set_opacity
+    MathTex.set_color_by_tex_to_color_map = strict_color_map
     TransformMatchingTex.__init__ = strict_tmt_init
     try:
         yield
@@ -304,6 +358,7 @@ def strict_hooks():
         MathTex.__init__ = orig_init
         MathTex.set_color_by_tex = orig_set_color
         MathTex.set_opacity_by_tex = orig_set_opacity
+        MathTex.set_color_by_tex_to_color_map = orig_color_map
         TransformMatchingTex.__init__ = orig_tmt_init
 
 
@@ -357,6 +412,14 @@ def run_block(block: Block, base_ns: dict, fixtures) -> Result:
     want_korean_tex = "korean-tex" in block.directives
     if want_korean_tex and not kit.has_xelatex_kotex():
         return Result(block.ref, "SKIP_ENV", "xelatex + kotex not installed: " + kit.korean_tex_status()[1])
+    required = block.directives.get("requires")
+    if required and importlib.util.find_spec(required.split(".")[0]) is None:
+        return Result(
+            block.ref,
+            "SKIP_ENV",
+            f"optional package '{required}' is not installed in this Manim environment "
+            f"(run the examples with MANIM_WITH={required.split('.')[0]} to execute this block)",
+        )
 
     original_config = config.copy()
     original_template = config.tex_template
@@ -407,6 +470,14 @@ def run_all(only: Optional[str] = None, verbose: bool = False) -> List[Result]:
     import snippet_fixtures as fixtures
 
     workdir = Path(tempfile.mkdtemp(prefix="manim_skill_snippets_"))
+    start_dir = os.getcwd()
+
+    def cleanup() -> None:
+        os.chdir(start_dir)
+        shutil.rmtree(workdir, ignore_errors=True)
+
+    atexit.register(shutil.rmtree, workdir, ignore_errors=True)  # even if the run is cut short
+    atexit.register(os.chdir, start_dir)
     config.media_dir = str(workdir / "media")
     config.verbosity = "ERROR"
     config.dry_run = True
@@ -425,6 +496,7 @@ def run_all(only: Optional[str] = None, verbose: bool = False) -> List[Result]:
             results.append(result)
             if verbose or result.status == "FAIL":
                 print(f"  [{result.status}] {result.ref}" + (f"\n      {result.detail}" if result.detail else ""), flush=True)
+    cleanup()
     return results
 
 
