@@ -8,8 +8,8 @@ static (always; Python 3.9+, no manim):
   2. Backticked repo paths in SKILL.md, README.md and references/*.md exist
   3. SKILL.md lists every references/*.md file, and nothing that is missing
   4. Banned broken-API patterns: code blocks are checked with comments stripped (no line
-     is ever skipped); prose is checked inside `inline code`, where a hit is allowed only on
-     a line that explicitly marks it as an anti-pattern
+     is ever skipped); prose of SKILL.md and references/ is checked inside `inline code`, where
+     a hit is allowed only in text that explicitly marks it as an anti-pattern
   5. Every ```python block parses, every ```bash block passes `bash -n`, snippet markers are valid
   6. LaTeX string lint: non-raw literals, and `{{` that will not open a group (CE >= 0.20.1)
   7. Python / shell syntax of the repo files, plus the unit tests in tests/test_static.py
@@ -88,7 +88,15 @@ SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 
 
 def md_files(root: Path) -> List[Path]:
-    return [root / "SKILL.md", *sorted((root / "references").glob("*.md"))]
+    """Documents whose code blocks are checked (same list the doc-example runner executes)."""
+    return [p for p in doc_snippets.doc_files(root) if p.is_file()]
+
+
+def has_checked_prose(path: Path) -> bool:
+    """Prose rules rely on English anti-pattern markers, so they cover the agent-facing
+    documents (SKILL.md, references/). README.md is Korean, human-facing prose: its code
+    blocks are checked like any other, its sentences are not."""
+    return path.name != "README.md"
 
 
 def strip_python_comments(code: str) -> str:
@@ -240,7 +248,7 @@ def check_banned_patterns(root: Path, errors: List[str]) -> None:
                     errors.append(f"{rel}:{block.line}: code block matches banned pattern [{label}]")
         # 2. Prose: inline code only, and only excusable by an explicit anti-pattern marker
         #    (or by sitting in the error/cause column of a table).
-        for lineno, text in prose_units(path):
+        for lineno, text in prose_units(path) if has_checked_prose(path) else []:
             spans = INLINE_CODE.findall(text)
             if not spans or ANTI_PATTERN_MARKERS.search(text):
                 continue
@@ -290,7 +298,7 @@ def check_doc_blocks(root: Path, errors: List[str]) -> Tuple[int, List[doc_snipp
                 errors.append(f"{rel}:{block.line}: snippet marker on a non-python block")
         # Inline `MathTex(...)` / `Tex(...)` in prose gets the same LaTeX lint, unless the
         # line marks the code as an anti-pattern.
-        for lineno, text in prose_units(path):
+        for lineno, text in prose_units(path) if has_checked_prose(path) else []:
             if ANTI_PATTERN_MARKERS.search(text):
                 continue
             for span in INLINE_CODE.findall(text):

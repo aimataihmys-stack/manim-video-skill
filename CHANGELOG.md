@@ -20,7 +20,7 @@
 
 ### 추가
 
-- **문서 예제 실행 검사** (`tests/doc_snippets.py`, `tests/snippet_fixtures.py`). `SKILL.md`와 `references/*.md`의 모든 `python` 블록을 Manim에서 실행합니다. 영상은 인코딩하지 않지만 객체 생성, LaTeX 컴파일, 애니메이션 시작·종료는 실제로 수행합니다. 실행 중에는 안 나뉜 `{{`, 일치하지 않는 `set_color_by_tex`/`tex_to_color_map`/`substrings_to_isolate` 키, 맞는 조각이 없거나 `key_map`이 빗나간 `TransformMatchingTex`를 오류로 처리합니다. 실행할 수 없는 블록은 블록 바로 위 `<!-- snippet: skip="이유" -->`로만 제외할 수 있고 매번 출력에 표시됩니다.
+- **문서 예제 실행 검사** (`tests/doc_snippets.py`, `tests/snippet_fixtures.py`). `SKILL.md`, `README.md`, `references/*.md`의 모든 `python` 블록을 Manim에서 실행합니다. 영상은 인코딩하지 않지만 객체 생성, LaTeX 컴파일, 애니메이션 시작·종료는 실제로 수행합니다. 실행 중에는 안 나뉜 `{{`, 일치하지 않는 `set_color_by_tex`/`tex_to_color_map`/`substrings_to_isolate` 키, 맞는 조각이 없거나 `key_map`이 빗나간 `TransformMatchingTex`를 오류로 처리합니다. 실행할 수 없는 블록은 블록 바로 위 `<!-- snippet: skip="이유" -->`로만 제외할 수 있고 매번 출력에 표시됩니다.
 - **단위 시험.** `tests/test_static.py`(Manim 불필요: 검증기 자체, 블록 추출, LaTeX 문자열 검사, `tex_doctor`, 실행기)와 `tests/test_kit.py`(Manim 필요: 글꼴 캐시, 팔레트, `right_angle_marker`·`clip_x_for_card`·`slope_triangle`의 모든 부호 조합, 문서에 적은 수식 분할 규칙, 한글 TeX, 실제 오류 로그 진단, 문서 실행기 자체).
 - **`scripts/tex_doctor.py`.** Manim이 남긴 LaTeX `.log`(와 옆의 `.tex`)에서 `!` 오류 줄을 뽑아 원인과 고치는 법을 출력합니다. 규칙마다 실제로 재현한 로그로 시험합니다(`tests/fixtures/tex_logs/`).
 - **키트 수식 도우미.** `split_mathtex`(인자 하나가 조각 하나임을 보장), `color_mathtex`(맞는 조각이 없으면 예외), `tex_match_report`(`TransformMatchingTex`가 무엇을 맞출지 미리 보기), `mathtex_parts`, `assert_mathtex_parts`, `lint_double_braces`.
@@ -38,7 +38,7 @@
 - **`korean_tex_template()`** 가 기본으로 한글 글꼴을 Pango 쪽(`pick_korean_font()`)과 같은 글꼴로 지정합니다(`\IfFontExistsTF`로 감싸 XeTeX가 못 찾으면 kotex 기본 글꼴로 내려감). 예전처럼 kotex 기본 글꼴(UnBatang)을 쓰려면 `korean_tex_template(font=False)`.
 - **`scripts/run_manim.sh`.** CLI 실행과 `--python-exec`가 같은 기준으로 실행 환경을 고릅니다(`import manim`이 되는 로컬 Python → 없으면 `uvx`). `MANIM_VERSION`, `MANIM_UVX`, `MANIM_RUNNER`, `MANIM_KIT_PATH`, `--which` 추가. `<skill>/lib`을 `PYTHONPATH`에 넣어 `from manim_kit import ...`가 바로 됩니다.
 - **`scripts/setup.sh`** 가 실행기를 통해 실제로 `import manim`을 확인하고 버전을 표시합니다. `dvisvgm` 점검 추가.
-- **`tests/verify_skill.py`.** 레퍼런스 파일 수 16 고정을 없애고 `SKILL.md` 목록과 실제 파일의 일치를 검사합니다. 금지 패턴 검사는 코드 블록에서 줄을 건너뛰지 않으며(주석만 제거), 본문에서는 인라인 코드에 한해 "잘못된 예"라고 명시한 문장·표 칸만 허용합니다. 기본 실행에 키트 시험과 문서 예제 실행이 포함됩니다(`--static`으로 생략, `--snippets`로 강제, `--render`는 한글 TeX 장면도 렌더).
+- **`tests/verify_skill.py`.** 레퍼런스 파일 수 16 고정을 없애고 `SKILL.md` 목록과 실제 파일의 일치를 검사합니다. 금지 패턴 검사는 코드 블록에서 줄을 건너뛰지 않으며(주석만 제거), `SKILL.md`·`references/` 본문에서는 인라인 코드에 한해 "잘못된 예"라고 명시한 문장·표 칸만 허용합니다. 기본 실행에 키트 시험과 문서 예제 실행이 포함됩니다(`--static`으로 생략, `--snippets`로 강제, `--render`는 한글 TeX 장면도 렌더).
 - 지원 범위 표기를 "v0.20–v0.22+"에서 **v0.20.1–v0.22 (v0.22.1 검증)** 로 바꿨습니다. 0.20.0은 문서 예제 2개가 더 실패합니다.
 
 ### 하위 호환

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract, lint, and really execute the ```python blocks in SKILL.md and references/*.md.
+"""Extract, lint, and really execute the ```python blocks in SKILL.md, README.md and references/*.md.
 
 Two layers live in this file:
 
@@ -77,7 +77,8 @@ class Block:
 
 
 def doc_files(root: Path = REPO_ROOT) -> List[Path]:
-    return [root / "SKILL.md", *sorted((root / "references").glob("*.md"))]
+    """Documents whose code blocks are checked and executed."""
+    return [root / "SKILL.md", root / "README.md", *sorted((root / "references").glob("*.md"))]
 
 
 def parse_marker(text: str) -> Tuple[Dict[str, Optional[str]], List[str]]:

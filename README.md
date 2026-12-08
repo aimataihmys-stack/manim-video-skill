@@ -12,7 +12,7 @@ Claude Code, Codex, Antigravity, Hermes 등 스킬 표준(`SKILL.md`)을 지원�
 v2.0 문서의 수식 예제 일부가 Manim CE 0.20 이후의 `MathTex`에서 **오류 없이 조용히 틀리게 동작**했습니다. v2.1은 이를 고치고, 같은 종류의 문제가 다시 들어오지 못하게 문서 예제를 실제로 실행해 검사합니다. 자세한 내역은 `CHANGELOG.md`에 있습니다.
 
 1. **수식 분할 규칙 정정** — `{{...}}`는 문자열 맨 앞이나 공백 바로 뒤에서만 조각을 엽니다. `{{m}}{{c^2}}`, `({{C}}`, `\frac{{{b}}}{{{a}}}`는 나뉘지 않고, `substrings_to_isolate`/`tex_to_color_map`은 색칠만 될 뿐 조각을 늘리지 않으며, `set_color_by_tex`는 완전 일치만 봅니다. 문서·예제를 모두 이 규칙에 맞게 고쳤고, 버전별 차이(0.19.2 / 0.20.0 / 0.20.1 / 0.21.0 / 0.22.1 실측)를 `references/equations.md`에 표로 적었습니다.
-2. **문서 예제 실행 검사** — `SKILL.md`와 `references/*.md`의 모든 ```` ```python ```` 블록을 Manim에서 실제로 실행합니다(영상 인코딩 없이 객체 생성·LaTeX 컴파일·애니메이션 시작/종료까지). 조용한 수식 오작동(안 나뉜 `{{`, 일치하지 않는 색칠 키, 맞는 조각이 없는 `TransformMatchingTex`)도 오류로 잡습니다.
+2. **문서 예제 실행 검사** — `SKILL.md`, `README.md`, `references/*.md`의 모든 ```` ```python ```` 블록을 Manim에서 실제로 실행합니다(영상 인코딩 없이 객체 생성·LaTeX 컴파일·애니메이션 시작/종료까지). 조용한 수식 오작동(안 나뉜 `{{`, 일치하지 않는 색칠 키, 맞는 조각이 없는 `TransformMatchingTex`)도 오류로 잡습니다.
 3. **한글 LaTeX** — `use_korean_tex()`가 `xelatex`·`kotex` 설치를 확인하고, 한글 글꼴을 Pango `Text`와 같은 글꼴로 맞춘 템플릿을 적용합니다. 수식 모드의 맨 한글이 오류 없이 사라지는 함정과 `\text{...}` 규칙을 문서화했습니다.
 4. **LaTeX 오류 진단** — `scripts/tex_doctor.py`가 Manim이 남긴 `.log`에서 실제 오류 줄을 뽑고 흔한 원인과 고치는 법을 알려 줍니다.
 5. **도우미 키트 정리** — 글꼴 목록 캐시, 팔레트 일원화(`set_default_palette`, `caption_text`), 수식 도우미(`split_mathtex`, `color_mathtex`, `tex_match_report`), 음수 방향 기울기 삼각형 라벨 수정. 모듈 이름은 `manim_kit`이며 실행기가 경로를 잡아 줍니다.

@@ -49,7 +49,6 @@ from manim import (  # noqa: E402
     Group,
     ManimColor,
     MathTex,
-    NumberPlane,
     Rotating,
     Scene,
     Sector,
@@ -414,6 +413,26 @@ class MathTexRuleTests(unittest.TestCase):
         self.assertEqual(parts(MathTex(r"\frac{{{b}}}{{{a}}}")), [r"\frac{{{b}}}{{{a}}}"])
         self.assertEqual(parts(MathTex(r"\frac{ {{b}} }{ {{a}} }")), [r"\frac{ ", "b", " }{ ", "a", " }"])
         self.assertEqual(parts(MathTex(r"a^2+b^2=c^2", substrings_to_isolate=["a", "b", "c"])), ["a^2+b^2=c^2"])
+
+    def test_parts_table_in_equations_md_is_what_manim_produces(self):
+        """Evaluate the 'You write -> Top-level parts' table straight from the document."""
+        lines = (REPO_ROOT / "references" / "equations.md").read_text(encoding="utf-8").splitlines()
+        start = next(i for i, line in enumerate(lines) if line.startswith("| You write | Top-level parts"))
+        rows = []
+        for line in lines[start + 2:]:
+            if not line.startswith("|"):
+                break
+            rows.append(verify_cells(line))
+        self.assertGreaterEqual(len(rows), 8)
+        for written, expected in rows:
+            with self.subTest(row=written):
+                expression = re.findall(r"`([^`]+)`", written)[0]
+                eq = eval(expression, {"MathTex": MathTex})  # noqa: S307 - our own documentation
+                if expected.startswith("one part"):
+                    self.assertEqual(len(eq), 1)
+                else:
+                    listed = [span.replace("␣", " ") for span in re.findall(r"`([^`]+)`", expected)]
+                    self.assertEqual(parts(eq), listed)
 
     def test_double_brace_opens_only_at_start_or_after_whitespace(self):
         self.assertEqual(len(MathTex(r"{{a}} + {{b}}")), 3)
@@ -950,6 +969,18 @@ class DocSnippetRunnerTests(unittest.TestCase):
             result = doc_snippets.run_block(block, self.base_ns, self.fixtures)
         self.assertEqual((result.status, result.detail), ("PASS", ""))
         self.assertEqual(config.tex_template.tex_compiler, "latex")
+
+    def test_korean_tex_block_is_reported_as_environment_skip_when_the_toolchain_is_missing(self):
+        original = kit.korean_tex_status
+        kit.korean_tex_status = lambda: (False, "xelatex is not on PATH")
+        try:
+            block = doc_snippets.Block(REPO_ROOT / "references" / "synthetic.md", 1, "python", 'Tex("가")', {"korean-tex": None})
+            with doc_snippets.strict_hooks():
+                result = doc_snippets.run_block(block, self.base_ns, self.fixtures)
+        finally:
+            kit.korean_tex_status = original
+        self.assertEqual(result.status, "SKIP_ENV")  # counted and printed as skipped, never as passed
+        self.assertIn("xelatex is not on PATH", result.detail)
 
     def test_every_documented_placeholder_can_be_built(self):
         ctx = self.fixtures.Context(lambda: dry_scene())

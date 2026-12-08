@@ -30,7 +30,7 @@ Rules measured on Manim CE v0.22.1 (identical on v0.20.1 and v0.21.0):
 | `MathTex(r"{{a^2}} + {{b^2}} = {{c^2}}")` | `a^2`, `␣+␣`, `b^2`, `␣=␣`, `c^2` |
 | `MathTex(r"{{E}} = {{m}} {{c^2}}")` | `E`, `␣=␣`, `m`, `␣`, `c^2` |
 | `MathTex(r"{{E}} = {{m}}{{c^2}}")` — unsplit: no space before the last `{{` | `E`, `␣=␣`, `m`, `{{c^2}}` (unsplit) |
-| `MathTex(r"({{C}} + {{B}})")` — `C` unsplit: `{{` right after `(` | `({{C}} +␣`, `B`, `)` (`C` stays unsplit) |
+| `MathTex(r"({{C}} + {{B}})")` — `C` unsplit: `{{` right after `(` | `({{C}} +␣`, `B`, `)` (C stays unsplit) |
 | `MathTex(r"\frac{{{b}}}{{{a}}}")` — unsplit | one part |
 | `MathTex(r"\frac{ {{b}} }{ {{a}} }")` | `\frac{␣`, `b`, `␣}{␣`, `a`, `␣}` |
 | `MathTex(r"a^2+b^2=c^2", substrings_to_isolate=["a", "b", "c"])` | one part (colorable, not indexable) |
