@@ -23,9 +23,12 @@ Provides
 --------
 - Palettes (dark, classic, light, colorblind-safe) and a process-wide default palette
 - Cached Korean / monospace Pango font detection
-- XeLaTeX + kotex template whose Hangul font follows the Pango font (``use_korean_tex``)
+- XeLaTeX + kotex template whose Hangul font follows the Pango font (``use_korean_tex``),
+  and ``ko_mathtex`` which keeps Hangul inside formulas from silently vanishing
 - MathTex helpers that respect the v0.20.1+ splitting rules (``split_mathtex``,
   ``color_mathtex``, ``tex_match_report``, ``lint_double_braces``)
+- ``check_layout``: off-frame / margin / overlap / empty-text checks to call inside a scene
+- ``read_srt`` / ``add_narration``: put a narration clip and its subtitles on the timeline
 - Classroom UI mobjects (``caption_card``, ``info_card``, ``label_box``, ``korean_bullet_list``)
 - Coordinate-geometry helpers (``make_math_plane``, ``clip_x_for_card``,
   ``right_angle_marker``, ``slope_triangle``, ``point_with_label``)
@@ -33,6 +36,8 @@ Provides
 
 from __future__ import annotations
 
+import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -52,12 +57,15 @@ from manim import (
     Group,
     Line,
     ManimColor,
+    MarkupText,
     MathTex,
     Mobject,
     NumberPlane,
     Polygon,
     RoundedRectangle,
     Scene,
+    SingleStringMathTex,
+    Tex,
     TexTemplate,
     Text,
     VGroup,
@@ -70,6 +78,11 @@ try:
     import manimpango
 except Exception:  # pragma: no cover
     manimpango = None
+
+try:  # Manim CE >= 0.20
+    from manim.mobject.text.tex_mobject import MathTexPart
+except Exception:  # pragma: no cover
+    MathTexPart = None
 
 __version__ = "2.1.0"
 
@@ -88,12 +101,20 @@ __all__ = [
     "pick_font",
     "pick_korean_font",
     "pick_mono_font",
+    "MIN_MANIM_VERSION",
+    "VERIFIED_MANIM_VERSION",
+    "manim_version_status",
     "KoreanTexUnavailable",
+    "HangulDroppedError",
     "TEX_PANGO_SIZE_RATIO",
+    "tex_font_size",
     "korean_tex_status",
     "has_xelatex_kotex",
     "korean_tex_template",
     "use_korean_tex",
+    "count_hangul",
+    "wrap_hangul_in_text",
+    "ko_mathtex",
     "MathTexSplitError",
     "TexMatchReport",
     "lint_double_braces",
@@ -114,7 +135,58 @@ __all__ = [
     "point_with_label",
     "slope_triangle",
     "safe_fadeout",
+    "LayoutIssue",
+    "LayoutError",
+    "check_layout",
+    "SrtCue",
+    "read_srt",
+    "add_narration",
 ]
+
+
+# ---------------------------------------------------------------------------
+# Manim version policy
+# ---------------------------------------------------------------------------
+
+MIN_MANIM_VERSION = "0.20.1"  # MathTex splitting rules this kit and the docs assume start here
+VERIFIED_MANIM_VERSION = "0.22.1"  # every doc example and test was executed against this release
+
+
+def manim_version_status(version: str | None = None) -> tuple[str, str]:
+    """Classify a Manim CE version against what this skill was verified on.
+
+    Returns ``(status, message)`` with status one of ``"ok"`` (0.20.1 up to the verified
+    minor series), ``"too_old"``, ``"prerelease"``, ``"newer"`` (a stable release after
+    the verified series), or ``"unknown"``. ``version=None`` reads the installed Manim.
+    """
+    if version is None:
+        import manim
+
+        version = manim.__version__
+    match = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?(.*)$", version.strip())
+    if not match:
+        return "unknown", f"Cannot read Manim version {version!r}."
+    numbers = (int(match.group(1)), int(match.group(2)), int(match.group(3) or 0))
+    suffix = match.group(4)
+    minimum = tuple(int(x) for x in MIN_MANIM_VERSION.split("."))
+    verified = tuple(int(x) for x in VERIFIED_MANIM_VERSION.split("."))
+    if re.search(r"(a|b|rc|dev)\d*", suffix):
+        return "prerelease", (
+            f"Manim {version} is a pre-release; this skill is verified on {VERIFIED_MANIM_VERSION}. "
+            f"Pin a stable release with MANIM_VERSION={VERIFIED_MANIM_VERSION}."
+        )
+    if numbers < minimum:
+        return "too_old", (
+            f"Manim {version} is older than {MIN_MANIM_VERSION}: MathTex splitting, set_color_by_tex and "
+            "substrings_to_isolate behave differently there (see references/equations.md, Version Notes). "
+            f"Use MANIM_VERSION={VERIFIED_MANIM_VERSION}."
+        )
+    if numbers[:2] > verified[:2]:
+        return "newer", (
+            f"Manim {version} is newer than the verified {VERIFIED_MANIM_VERSION}; run "
+            "`python3 tests/verify_skill.py --snippets` before trusting the documented behavior."
+        )
+    return "ok", f"Manim {version} is within the supported range ({MIN_MANIM_VERSION} to {VERIFIED_MANIM_VERSION})."
 
 
 # ---------------------------------------------------------------------------
@@ -344,6 +416,13 @@ def pick_mono_font(fallback: str = "Menlo") -> str:
 # when Hangul from both pipelines must look the same size on screen.
 TEX_PANGO_SIZE_RATIO = 1.338
 
+
+
+def tex_font_size(pango_font_size: float) -> float:
+    """``font_size`` for a kotex ``Tex`` whose Hangul should look as large as Pango ``Text(font_size=...)``."""
+    return float(pango_font_size) * TEX_PANGO_SIZE_RATIO
+
+
 _TEX_FONT_NAME_FORBIDDEN = set("{}\\%#$&^_~")
 
 
@@ -355,7 +434,8 @@ class KoreanTexUnavailable(RuntimeError):
 def korean_tex_status() -> tuple[bool, str]:
     """Return ``(available, detail)`` for the XeLaTeX + kotex toolchain.
 
-    ``detail`` is the kotex.sty path when available, otherwise what is missing.
+    ``detail`` is the kotex.sty path when available, otherwise what is missing
+    (xelatex, kpsewhich, kotex.sty, or the XeTeX backend xetexko.sty).
     Cached per process; call ``korean_tex_status.cache_clear()`` after installing TeX packages.
     """
     if shutil.which("xelatex") is None:
@@ -363,31 +443,55 @@ def korean_tex_status() -> tuple[bool, str]:
     kpsewhich = shutil.which("kpsewhich")
     if kpsewhich is None:
         return False, "kpsewhich is not on PATH, so kotex.sty cannot be located"
-    try:
-        proc = subprocess.run([kpsewhich, "kotex.sty"], capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError) as exc:
-        return False, f"kpsewhich failed: {exc}"
-    path = proc.stdout.strip()
-    if proc.returncode != 0 or not path:
-        return False, "kotex.sty is not installed in this TeX distribution"
-    return True, path
+    # kotex.sty (TeX Live package cjk-ko) only dispatches to an engine backend; under XeLaTeX
+    # that backend is xetexko.sty (package xetexko), which can be missing on a minimal install.
+    found: list[str] = []
+    for sty, package in (("kotex.sty", "cjk-ko"), ("xetexko.sty", "xetexko")):
+        try:
+            proc = subprocess.run([kpsewhich, sty], capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return False, f"kpsewhich failed: {exc}"
+        path = proc.stdout.strip()
+        if proc.returncode != 0 or not path:
+            return False, f"{sty} is not installed in this TeX distribution (TeX Live package: {package})"
+        found.append(path)
+    return True, found[0]
 
 
 def has_xelatex_kotex() -> bool:
     return korean_tex_status()[0]
 
 
-def korean_tex_template(font: str | bool | None = None, *, preamble: Sequence[str] = ()) -> TexTemplate:
+def _checked_tex_font_name(name: object) -> str:
+    font = str(name).strip()
+    bad = sorted(set(font) & _TEX_FONT_NAME_FORBIDDEN)
+    if bad:
+        raise ValueError(f"Font name {font!r} contains characters TeX cannot take in a font name: {bad}")
+    return font
+
+
+def korean_tex_template(
+    font: str | bool | None = None,
+    *,
+    sans: str | bool = True,
+    preamble: Sequence[str] = (),
+) -> TexTemplate:
     r"""Return a ``TexTemplate`` for Korean via XeLaTeX + kotex.
 
     font
-        ``None`` (default): Hangul uses the same family ``pick_korean_font()`` gives Pango
-        ``Text``, so ``Tex`` and ``Text`` match. A string: that family. ``False``: kotex's
-        own default fonts (UnBatang serif / UnDotum sans).
-        The font line is wrapped in ``\IfFontExistsTF`` — a family XeTeX cannot find falls
-        back to the kotex default instead of failing the compile.
+        Hangul font for normal text (``\setmainhangulfont``). ``None`` (default): the same
+        family ``pick_korean_font()`` gives Pango ``Text``, but only if Pango reports it as
+        installed. A string: that family. ``False``: kotex's own default (UnBatang, serif).
+    sans
+        Hangul font for ``\textsf`` (``\setsanshangulfont``). ``True`` (default): the same
+        family as ``font``. A string: that family. ``False``: kotex's default (UnDotum).
     preamble
         Extra preamble lines appended after the kotex setup.
+
+    Every font line is wrapped in ``\IfFontExistsTF`` — a family XeTeX cannot find falls
+    back to the kotex default instead of failing the compile with a fontspec error.
+    The template starts from a plain ``TexTemplate``; do not graft xelatex onto
+    ``TexTemplateLibrary.default`` (its pdfTeX-only ``\DisableLigatures`` line fails).
 
     This only builds the template. Use ``use_korean_tex()`` to check the toolchain and
     install it into ``config.tex_template`` in one step.
@@ -396,25 +500,29 @@ def korean_tex_template(font: str | bool | None = None, *, preamble: Sequence[st
     tpl.add_to_preamble(r"\usepackage{kotex}")
 
     if font is None or font is True:
-        hangul_font = pick_font(KOREAN_FONT_CANDIDATES, fallback="")
+        main_font = pick_font(KOREAN_FONT_CANDIDATES, fallback="")
     elif font is False:
-        hangul_font = ""
+        main_font = ""
     else:
-        hangul_font = str(font).strip()
-        bad = sorted(set(hangul_font) & _TEX_FONT_NAME_FORBIDDEN)
-        if bad:
-            raise ValueError(f"Font name {hangul_font!r} contains characters TeX cannot take in a font name: {bad}")
+        main_font = _checked_tex_font_name(font)
 
-    if hangul_font:
-        tpl.add_to_preamble(
-            r"\IfFontExistsTF{%(f)s}{\setmainhangulfont{%(f)s}\setsanshangulfont{%(f)s}}{}" % {"f": hangul_font}
-        )
+    if sans is True:
+        sans_font = main_font
+    elif sans is False or sans is None:
+        sans_font = ""
+    else:
+        sans_font = _checked_tex_font_name(sans)
+
+    if main_font:
+        tpl.add_to_preamble(r"\IfFontExistsTF{%(f)s}{\setmainhangulfont{%(f)s}}{}" % {"f": main_font})
+    if sans_font:
+        tpl.add_to_preamble(r"\IfFontExistsTF{%(f)s}{\setsanshangulfont{%(f)s}}{}" % {"f": sans_font})
     for line in preamble:
         tpl.add_to_preamble(line)
     return tpl
 
 
-def use_korean_tex(font: str | bool | None = None, *, required: bool = True) -> bool:
+def use_korean_tex(font: str | bool | None = None, *, sans: str | bool = True, required: bool = True) -> bool:
     """Switch ``config.tex_template`` to XeLaTeX + kotex if the toolchain exists.
 
     Returns ``True`` when Korean LaTeX is now active. When xelatex or kotex is missing:
@@ -440,8 +548,163 @@ def use_korean_tex(font: str | bool | None = None, *, required: bool = True) -> 
             raise KoreanTexUnavailable(message)
         logger.warning(message)
         return False
-    config.tex_template = korean_tex_template(font)
+    config.tex_template = korean_tex_template(font, sans=sans)
     return True
+
+
+# ---------------------------------------------------------------------------
+# Hangul inside formulas
+# ---------------------------------------------------------------------------
+
+_HANGUL_CLASS = "\u1100-\u11FF\u3130-\u318F\uA960-\uA97F\uAC00-\uD7A3\uD7B0-\uD7FF"
+_HANGUL_CHAR = re.compile(f"[{_HANGUL_CLASS}]")
+_HANGUL_RUN = re.compile(f"[{_HANGUL_CLASS}]+(?:[ \\t]+[{_HANGUL_CLASS}]+)*")
+# Commands whose braced argument is typeset in text mode (where kotex can set Hangul).
+_TEXT_MODE_COMMANDS = frozenset(
+    {"text", "textrm", "textbf", "textit", "textsf", "texttt", "textnormal", "textup", "textsl", "textsc",
+     "mbox", "hbox", "intertext", "shortintertext", "tag"}
+)
+
+
+class HangulDroppedError(ValueError):
+    """Hangul in a formula compiled without error but produced no glyphs."""
+
+
+def count_hangul(text: str) -> int:
+    """Number of Hangul characters (syllables and jamo) in ``text``."""
+    return len(_HANGUL_CHAR.findall(text))
+
+
+def _scan_math_tex(tex: str):
+    """Yield ``(kind, start, end)`` for a math-mode TeX string, kind in
+    ``"text_group"`` (a whole ``\\text{...}``-like command) or ``"math_hangul"`` (a Hangul run in math mode)."""
+    i, n = 0, len(tex)
+    while i < n:
+        ch = tex[i]
+        if ch == "\\":
+            m = re.match(r"\\([A-Za-z]+)\*?[ \t]*", tex[i:])
+            if not m:  # escaped symbol such as \{ \} \\ \$
+                i += 2
+                continue
+            j = i + m.end()
+            if m.group(1) in _TEXT_MODE_COMMANDS and j < n and tex[j] == "{":
+                depth, k = 0, j
+                while k < n:
+                    if tex[k] == "\\":
+                        k += 2
+                        continue
+                    if tex[k] == "{":
+                        depth += 1
+                    elif tex[k] == "}":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    k += 1
+                yield "text_group", i, min(k + 1, n)
+                i = min(k + 1, n)
+                continue
+            i += len(m.group(0)) if m.group(0) else 1
+            continue
+        m = _HANGUL_RUN.match(tex, i)
+        if m:
+            yield "math_hangul", m.start(), m.end()
+            i = m.end()
+            continue
+        i += 1
+
+
+def wrap_hangul_in_text(math_tex: str) -> str:
+    r"""Wrap every run of Hangul that sits in math mode in ``\text{...}``.
+
+    kotex typesets Hangul only in text mode: ``MathTex(r"기울기 = m")`` compiles and renders no
+    Hangul at all. This turns it into ``\text{기울기} = m``. Hangul already inside ``\text{...}``,
+    ``\textbf{...}``, ``\mbox{...}`` and the like is left untouched. For MathTex strings only —
+    ``Tex(...)`` is text mode already.
+    """
+    out: list[str] = []
+    last = 0
+    for kind, start, end in _scan_math_tex(math_tex):
+        if kind == "math_hangul":
+            out.append(math_tex[last:start])
+            out.append(r"\text{" + math_tex[start:end] + "}")
+            last = end
+    out.append(math_tex[last:])
+    return "".join(out)
+
+
+def _hangul_text_groups(math_tex: str) -> list[str]:
+    return [math_tex[a:b] for kind, a, b in _scan_math_tex(math_tex) if kind == "text_group" and count_hangul(math_tex[a:b])]
+
+
+def ko_mathtex(*tex_strings: str, check: bool = True, **kwargs) -> MathTex:
+    r"""``MathTex`` for formulas that contain Korean: Hangul is wrapped in ``\text{...}`` and
+    then verified to have actually produced glyphs.
+
+    Needs a Korean template — call ``use_korean_tex()`` first or pass ``tex_template=``.
+    With the default pdflatex template this raises ``KoreanTexUnavailable`` right away
+    instead of the long LaTeX Unicode error. With ``check=True`` (default) each Hangul text
+    group is tagged (as an isolated substring, which adds no parts) and
+    ``HangulDroppedError`` is raised if a group rendered fewer glyphs than it has Hangul
+    characters — the silent failure of a template without kotex or of a missing font.
+    """
+    wrapped = [wrap_hangul_in_text(s) if isinstance(s, str) else s for s in tex_strings]
+    groups = _unique(g for s in wrapped if isinstance(s, str) for g in _hangul_text_groups(s))
+    if groups:
+        template = kwargs.get("tex_template") or config.tex_template
+        if getattr(template, "tex_compiler", "latex") in ("latex", "pdflatex"):
+            raise KoreanTexUnavailable(
+                "This formula contains Hangul but the active TeX template uses pdflatex, which cannot "
+                "typeset it. Call use_korean_tex() first (or pass tex_template=korean_tex_template()), "
+                "or keep the Korean part in a Pango Text next to the MathTex."
+            )
+    if check and groups:
+        isolate = list(kwargs.pop("substrings_to_isolate", None) or [])
+        kwargs["substrings_to_isolate"] = isolate + [g for g in groups if g not in isolate]
+    mobject = MathTex(*wrapped, **kwargs)
+    if check and groups:
+        dropped = _dropped_hangul_groups(mobject, groups)
+        if dropped:
+            details = ", ".join(f"{tex!r} -> {paths} glyph(s)" for tex, paths in dropped)
+            raise HangulDroppedError(
+                f"Hangul compiled without error but did not render: {details}. The template has no working "
+                "Hangul font (xelatex without kotex, or a font kotex cannot use). Use use_korean_tex()."
+            )
+    return mobject
+
+
+def _math_mode_hangul(mobject: Mobject) -> int:
+    """Hangul characters a Tex-like mobject carries in math mode outside ``\\text{...}``.
+
+    kotex does not typeset those: they compile and draw nothing. For ``MathTex`` the whole
+    source is math; for ``Tex`` (text mode) only the ``$...$`` / ``\\(...\\)`` stretches are.
+    """
+    source = str(getattr(mobject, "tex_string", "") or "")
+    if isinstance(mobject, Tex):
+        segments = re.findall(r"(?<!\\)\$(.+?)(?<!\\)\$", source, flags=re.DOTALL)
+        segments += re.findall(r"\\\((.+?)\\\)", source, flags=re.DOTALL)
+    else:
+        segments = [source]
+    return sum(
+        count_hangul(segment[start:end])
+        for segment in segments
+        for kind, start, end in _scan_math_tex(segment)
+        if kind == "math_hangul"
+    )
+
+
+def _dropped_hangul_groups(mobject: MathTex, groups: Sequence[str]) -> list[tuple[str, int]]:
+    matched = getattr(mobject, "matched_strings_and_ids", None)
+    lookup = getattr(mobject, "id_to_vgroup_dict", None)
+    if matched is None or lookup is None:
+        return []  # Manim < 0.20: nothing to inspect
+    dropped: list[tuple[str, int]] = []
+    for tex, match_id in matched:
+        if tex not in groups or match_id not in lookup:
+            continue
+        paths = len(lookup[match_id].family_members_with_points())
+        if paths < count_hangul(tex):
+            dropped.append((tex, paths))
+    return dropped
 
 
 # ---------------------------------------------------------------------------
@@ -503,10 +766,29 @@ def lint_double_braces(tex: str) -> list[str]:
 
 
 def _tex_parts(mobject: Mobject) -> list[Mobject]:
-    """Top-level TeX parts, looking through Group/VGroup wrappers like TransformMatchingTex does."""
-    if hasattr(mobject, "tex_string"):
-        return list(mobject.submobjects)
-    return [part for sub in mobject.submobjects for part in _tex_parts(sub)]
+    """Top-level TeX parts, with the same rules ``TransformMatchingTex`` applies.
+
+    Group / VGroup wrappers are looked through; everything else must be a MathTex / Tex whose
+    submobjects are ``MathTexPart``s. A ``Text``, a ``SingleStringMathTex`` (glyphs, no parts) or a
+    slice of parts makes ``TransformMatchingTex`` fail with a bare ``AssertionError``; here it is a
+    ``MathTexSplitError`` that says why.
+    """
+    if isinstance(mobject, (Group, VGroup)):
+        return [part for sub in mobject.submobjects for part in _tex_parts(sub)]
+    kind = type(mobject).__name__
+    if not hasattr(mobject, "tex_string"):
+        raise MathTexSplitError(
+            f"{kind} is not a MathTex / Tex mobject, so it has no TeX parts "
+            "(TransformMatchingTex raises AssertionError for it; use TransformMatchingShapes or keep it out of the group)."
+        )
+    parts = list(mobject.submobjects)
+    if MathTexPart is not None and any(not isinstance(part, MathTexPart) for part in parts):
+        raise MathTexSplitError(
+            f"{kind}({getattr(mobject, 'tex_string', '')!r}) has glyphs but no TeX parts "
+            "(a SingleStringMathTex, or a single part taken out of a MathTex). TransformMatchingTex needs whole "
+            "MathTex / Tex mobjects and raises AssertionError here."
+        )
+    return parts
 
 
 def mathtex_parts(mobject: Mobject) -> list[str]:
@@ -968,3 +1250,300 @@ def safe_fadeout(scene: Scene, run_time: float = 0.6) -> None:
     """Cleanly fade out every mobject on screen regardless of VMobject/ImageMobject mix."""
     if scene.mobjects:
         scene.play(FadeOut(Group(*scene.mobjects)), run_time=run_time)
+
+
+# ---------------------------------------------------------------------------
+# Layout QA (call inside a scene; complements the contact sheet, does not replace it)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class LayoutIssue:
+    """One finding of ``check_layout``.
+
+    kind: ``"off_frame"`` (part of it is outside the frame), ``"margin"`` (inside, but closer to
+    an edge than the margin), ``"overlap"`` (two mobjects that must stay apart intersect),
+    ``"empty_text"`` (a Text / Tex with visible source drew nothing), ``"hangul_dropped"`` (a Tex
+    drew fewer glyphs than it has Hangul characters, or carries Hangul in math mode outside
+    ``\\text{...}``), ``"tofu"`` (Pango drew missing-glyph boxes).
+    """
+
+    kind: str
+    message: str
+    mobjects: tuple = ()
+
+    def __str__(self) -> str:
+        return f"[{self.kind}] {self.message}"
+
+
+class LayoutError(AssertionError):
+    """Raised by ``check_layout(..., raise_on_issue=True)``."""
+
+
+def _describe(mobject: Mobject) -> str:
+    kind = type(mobject).__name__
+    for candidate in mobject.get_family():
+        label = (
+            getattr(candidate, "tex_string", None)
+            or getattr(candidate, "original_text", None)
+            or getattr(candidate, "text", None)
+        )
+        if isinstance(label, str) and label.strip():
+            label = " ".join(label.split())
+            return f"{kind}({label[:28] + '…' if len(label) > 28 else label!r})"
+    return kind
+
+
+def _bounds(mobject: Mobject) -> tuple[float, float, float, float]:
+    return (
+        float(mobject.get_left()[0]),
+        float(mobject.get_right()[0]),
+        float(mobject.get_bottom()[1]),
+        float(mobject.get_top()[1]),
+    )
+
+
+def _missing_glyph_boxes(text: Mobject) -> int:
+    """Count Pango "hex boxes": a rectangle outline with the four code-point digits drawn inside it.
+
+    Pango draws that for a character no available font covers (typical on a machine without
+    any Korean font). Ordinary glyphs are laid out side by side, never nested, so four
+    consecutive glyphs inside the previous glyph's bounding box identify a missing glyph.
+    """
+    glyphs = text.family_members_with_points()
+    boxes = 0
+    i = 0
+    while i + 4 < len(glyphs):
+        left, right, bottom, top = _bounds(glyphs[i])
+        inner = glyphs[i + 1 : i + 5]
+        if all(
+            left <= g.get_left()[0] and g.get_right()[0] <= right and bottom <= g.get_bottom()[1] and g.get_top()[1] <= top
+            for g in inner
+        ):
+            boxes += 1
+            i += 5
+        else:
+            i += 1
+    return boxes
+
+
+def _text_issues(mobject: Mobject) -> list[LayoutIssue]:
+    issues: list[LayoutIssue] = []
+    seen: set[int] = set()
+    for member in mobject.get_family():
+        if id(member) in seen:
+            continue
+        if isinstance(member, SingleStringMathTex):  # MathTex, Tex, BulletedList, Title ...
+            seen.update(id(m) for m in member.get_family())
+            source = str(getattr(member, "tex_string", "") or "")
+            paths = len(member.family_members_with_points())
+            if source.strip() and paths == 0:
+                issues.append(LayoutIssue(
+                    "empty_text",
+                    f"{_describe(member)} compiled but drew nothing. Hangul in math mode is dropped silently: "
+                    "wrap it in \\text{...} (ko_mathtex does) or pass a Text object.",
+                    (member,),
+                ))
+            elif count_hangul(source) > paths:
+                issues.append(LayoutIssue(
+                    "hangul_dropped",
+                    f"{_describe(member)} has {count_hangul(source)} Hangul characters but only {paths} glyphs: "
+                    "Hangul was dropped (math mode, or a template without a Hangul font).",
+                    (member,),
+                ))
+            elif _math_mode_hangul(member):
+                # Enough other glyphs to hide the loss in a count, so go by the source: kotex
+                # typesets Hangul in text mode only.
+                issues.append(LayoutIssue(
+                    "hangul_dropped",
+                    f"{_describe(member)} has {_math_mode_hangul(member)} Hangul character(s) in math mode outside "
+                    "\\text{...}; kotex does not draw them. Use ko_mathtex(...) or wrap them in \\text{...}.",
+                    (member,),
+                ))
+        elif isinstance(member, (Text, MarkupText)):  # Pango text
+            seen.update(id(m) for m in member.get_family())
+            source = str(getattr(member, "text", "") or "")
+            visible = len("".join(source.split()))
+            paths = len(member.family_members_with_points())
+            if visible and paths == 0:
+                issues.append(LayoutIssue("empty_text", f"{_describe(member)} drew nothing.", (member,)))
+            else:
+                boxes = _missing_glyph_boxes(member)
+                if boxes:
+                    issues.append(LayoutIssue(
+                        "tofu",
+                        f"{_describe(member)} shows {boxes} missing-glyph box(es): the font has no glyph for those "
+                        "characters and no fallback font was found. Use pick_korean_font() / install a Korean font.",
+                        (member,),
+                    ))
+    return issues
+
+
+def check_layout(
+    targets: Scene | Mobject | Iterable[Mobject],
+    *,
+    margin: float = 0.25,
+    no_overlap: Iterable[Mobject] | None = None,
+    overlap_tolerance: float = 0.02,
+    check_text: bool = True,
+    ignore: Iterable[Mobject] = (),
+    raise_on_issue: bool = False,
+) -> list[LayoutIssue]:
+    """Static layout checks on mobjects as they are placed right now.
+
+    targets
+        The mobjects to check against the frame and for empty text: a list (recommended —
+        pick the titles, cards, labels and captions you care about), one mobject, or a
+        ``Scene`` meaning all of its top-level mobjects except ``ignore``. Planes and
+        backgrounds that are meant to cross the frame should not be targets.
+    margin
+        Required clearance from every frame edge, in Manim units. Crossing the edge itself
+        is reported as ``off_frame``, being closer than ``margin`` as ``margin``.
+    no_overlap
+        Mobjects whose bounding boxes must not intersect each other (labels, cards, the
+        caption). Overlaps smaller than ``overlap_tolerance`` in either direction are ignored.
+    check_text
+        Also look inside the targets for Text / Tex that drew nothing, Tex that lost its
+        Hangul, and Pango missing-glyph boxes.
+
+    The frame is ``scene.camera.frame`` when a ``MovingCameraScene`` is passed, otherwise the
+    configured frame centered at the origin. Returns the issues (empty list = clean);
+    ``raise_on_issue=True`` raises ``LayoutError`` listing them instead.
+
+    This sees bounding boxes only. It does not replace looking at the contact sheet from
+    ``scripts/qa_frames.py``.
+    """
+    center_x, center_y = 0.0, 0.0
+    width, height = float(config.frame_width), float(config.frame_height)
+    ignored = {id(m) for m in ignore}
+    if isinstance(targets, Scene):
+        frame = getattr(getattr(targets, "camera", None), "frame", None)
+        if isinstance(frame, Mobject):
+            center_x, center_y = float(frame.get_center()[0]), float(frame.get_center()[1])
+            width, height = float(frame.width), float(frame.height)
+        mobjects = list(targets.mobjects)
+    elif isinstance(targets, Mobject):
+        mobjects = [targets]
+    else:
+        mobjects = list(targets)
+    mobjects = [m for m in mobjects if id(m) not in ignored]
+
+    frame_left, frame_right = center_x - width / 2, center_x + width / 2
+    frame_bottom, frame_top = center_y - height / 2, center_y + height / 2
+    eps = 1e-6
+    issues: list[LayoutIssue] = []
+
+    for mobject in mobjects:
+        if check_text:
+            issues.extend(_text_issues(mobject))
+        if not mobject.family_members_with_points():
+            continue  # nothing drawn: no bounding box to judge
+        left, right, bottom, top = _bounds(mobject)
+        outside = []
+        tight = []
+        for name, gap in (
+            ("left", left - frame_left),
+            ("right", frame_right - right),
+            ("bottom", bottom - frame_bottom),
+            ("top", frame_top - top),
+        ):
+            if gap < -eps:
+                outside.append(f"{name} by {-gap:.2f}")
+            elif gap < margin - eps:
+                tight.append(f"{name} {gap:.2f}")
+        if outside:
+            issues.append(LayoutIssue("off_frame", f"{_describe(mobject)} extends past the frame: {', '.join(outside)}.", (mobject,)))
+        elif tight:
+            issues.append(LayoutIssue(
+                "margin", f"{_describe(mobject)} is closer to the frame edge than {margin:g}: {', '.join(tight)}.", (mobject,)
+            ))
+
+    apart = [m for m in (no_overlap or ()) if m.family_members_with_points()]
+    for i, first in enumerate(apart):
+        l1, r1, b1, t1 = _bounds(first)
+        for second in apart[i + 1 :]:
+            l2, r2, b2, t2 = _bounds(second)
+            overlap_w = min(r1, r2) - max(l1, l2)
+            overlap_h = min(t1, t2) - max(b1, b2)
+            if overlap_w > overlap_tolerance and overlap_h > overlap_tolerance:
+                issues.append(LayoutIssue(
+                    "overlap",
+                    f"{_describe(first)} and {_describe(second)} overlap by {overlap_w:.2f} x {overlap_h:.2f}.",
+                    (first, second),
+                ))
+
+    if raise_on_issue and issues:
+        raise LayoutError("Layout check failed:\n  " + "\n  ".join(str(issue) for issue in issues))
+    return issues
+
+
+# ---------------------------------------------------------------------------
+# Narration: an audio clip plus its subtitles on the scene timeline
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SrtCue:
+    """One subtitle cue: start / end in seconds from the start of the clip."""
+
+    start: float
+    end: float
+    text: str
+
+
+_SRT_TIMING = re.compile(
+    r"(\d+):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d+):(\d{2}):(\d{2})[,.](\d{1,3})"
+)
+
+
+def read_srt(source: str | os.PathLike) -> list[SrtCue]:
+    """Parse SubRip subtitles: a path to a ``.srt`` file, or the SRT text itself.
+
+    This is the format ``edge-tts --write-subtitles`` and ``edge_tts.SubMaker.get_srt()`` produce.
+    """
+    if isinstance(source, os.PathLike) or (isinstance(source, str) and "\n" not in source and source.lower().endswith(".srt")):
+        with open(source, encoding="utf-8-sig") as handle:
+            text = handle.read()
+    else:
+        text = str(source)
+    cues: list[SrtCue] = []
+    for block in re.split(r"\n\s*\n", text.replace("\r\n", "\n").strip()):
+        lines = [line for line in block.split("\n") if line.strip()]
+        for index, line in enumerate(lines):
+            m = _SRT_TIMING.search(line)
+            if not m:
+                continue
+            h1, m1, s1, ms1, h2, m2, s2, ms2 = m.groups()
+            start = int(h1) * 3600 + int(m1) * 60 + int(s1) + int(ms1.ljust(3, "0")) / 1000
+            end = int(h2) * 3600 + int(m2) * 60 + int(s2) + int(ms2.ljust(3, "0")) / 1000
+            content = "\n".join(lines[index + 1 :]).strip()
+            if content and end > start:
+                cues.append(SrtCue(start, end, content))
+            break
+    return cues
+
+
+def add_narration(
+    scene: Scene,
+    audio: str | os.PathLike | None = None,
+    srt: str | os.PathLike | Sequence[SrtCue] | None = None,
+    *,
+    delay: float = 0.0,
+    gain: float | None = None,
+) -> float:
+    """Start a narration clip at the scene's current time.
+
+    Adds ``audio`` with ``scene.add_sound`` and one ``scene.add_subcaption`` per cue of ``srt``
+    (a ``.srt`` path, SRT text, or cues from ``read_srt``), all shifted by ``delay`` seconds.
+    Returns the narration length in seconds — the end of the last cue, ``0.0`` without cues —
+    so the beat can be paced: make ``run_time`` + ``self.wait(...)`` at least that long.
+
+    Call it before the ``self.play`` it narrates. Manim adds no sound while animations are
+    skipped (``-n``, ``-s``); the subcaptions are recorded either way.
+    """
+    cues = list(srt) if isinstance(srt, (list, tuple)) else (read_srt(srt) if srt is not None else [])
+    if audio is not None:
+        scene.add_sound(os.fspath(audio), time_offset=delay, gain=gain)
+    for cue in cues:
+        scene.add_subcaption(cue.text, duration=cue.end - cue.start, offset=delay + cue.start)
+    return max((cue.end for cue in cues), default=0.0)
