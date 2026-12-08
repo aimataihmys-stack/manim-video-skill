@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
+# Environment check for the manim-video skill.
+# Reports what scripts/run_manim.sh will actually use, so the two never disagree.
 set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+RUN_MANIM="$SCRIPT_DIR/run_manim.sh"
+
+# Same PATH additions as run_manim.sh (TeX Live / Homebrew are often missing in non-interactive shells).
+export PATH="/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 
 G="\033[0;32m"
 Y="\033[0;33m"
@@ -11,59 +19,44 @@ warn() { echo -e "  ${Y}[WARN]${N} $1"; }
 fail() { echo -e "  ${R}[FAIL]${N} $1"; }
 
 echo ""
-echo "Manim Video Skill (v2.0) — Environment Setup Check"
+echo "Manim Video Skill (v2.1) — Environment Setup Check"
 echo ""
 
 errors=0
 
-# 1. Python
+# 1. Host Python (used by scripts/qa_frames.py, scripts/tex_doctor.py, tests/verify_skill.py)
 if command -v python3 &>/dev/null; then
   py_ver="$(python3 --version 2>&1 | awk '{print $2}')"
-  ok "Python $py_ver ($(command -v python3))"
+  ok "Host python3 $py_ver ($(command -v python3)) — helper scripts need 3.9+; Manim itself needs 3.10+"
 else
-  fail "python3 not found (Python 3.10+ required; 3.12 recommended)"
+  fail "python3 not found (needed for the helper scripts; Manim needs Python 3.10+, 3.12 recommended)"
   errors=$((errors + 1))
 fi
 
-# 2. Manim CE (global or uvx fallback)
-find_uvx() {
-  for cand in "$(command -v uvx 2>/dev/null || true)" "$HOME/.local/bin/uvx" "/Users/${USER:-}/.local/bin/uvx" "/opt/homebrew/bin/uvx" "/usr/local/bin/uvx"; do
-    if [ -n "$cand" ] && [ -x "$cand" ]; then
-      echo "$cand"
-      return 0
-    fi
-  done
-  return 1
-}
-
-find_py312() {
-  for cand in "$(command -v python3.12 2>/dev/null || true)" "/opt/homebrew/bin/python3.12" "/usr/local/bin/python3.12" "$(command -v python3.13 2>/dev/null || true)" "/opt/homebrew/bin/python3.13"; do
-    if [ -n "$cand" ] && [ -x "$cand" ]; then
-      echo "$cand"
-      return 0
-    fi
-  done
-  return 1
-}
-
+# 2. Manim CE through the launcher (local install, or uvx fallback)
 manim_ready=0
-if command -v manim &>/dev/null; then
-  mver="$(manim --version 2>&1 | tail -n 1)"
-  ok "Manim on PATH: $mver"
-  manim_ready=1
-else
-  uvx_bin="$(find_uvx || true)"
-  py312_bin="$(find_py312 || true)"
-  if [ -n "$uvx_bin" ] && [ -n "$py312_bin" ]; then
-    ok "Manim available via uvx fallback ($uvx_bin + $py312_bin)"
-    manim_ready=1
-  elif [ -n "$uvx_bin" ]; then
-    warn "uvx found ($uvx_bin), but Python 3.12+ not found explicitly — install Python 3.12 for Manim CE v0.20+"
+if which_out="$(bash "$RUN_MANIM" --which 2>&1)"; then
+  runner="$(echo "$which_out" | awk -F= '/^runner=/{print $2}')"
+  runner_py="$(echo "$which_out" | awk -F= '/^python=/{print $2}')"
+  runner_uvx="$(echo "$which_out" | awk -F= '/^uvx=/{print $2}')"
+  runner_spec="$(echo "$which_out" | awk -F= '/^manim_spec=/{print substr($0, index($0, "=") + 1)}')"
+  if [ "$runner" = "uvx" ]; then
+    echo "  ...checking Manim via uvx (first run may download packages)"
+  fi
+  if mver="$(bash "$RUN_MANIM" --python-exec -c 'import sys, manim; print(manim.__version__ + " (Python " + ".".join(map(str, sys.version_info[:3])) + ")")' 2>/dev/null | tail -n 1)" && [ -n "$mver" ]; then
+    if [ "$runner" = "uvx" ]; then
+      ok "Manim CE $mver via uvx ($runner_uvx, --python $runner_py, --from $runner_spec)"
+    else
+      ok "Manim CE $mver via local interpreter ($runner_py)"
+    fi
     manim_ready=1
   else
-    fail "Manim not installed and uvx not found (install: pip install manim  OR  curl -LsSf https://astral.sh/uv/install.sh | sh)"
+    fail "Launcher resolved runner '$runner' but 'import manim' failed (offline uvx cache miss, or a broken install). Run: bash scripts/run_manim.sh --python-exec -c 'import manim'"
     errors=$((errors + 1))
   fi
+else
+  fail "Manim not runnable: $(echo "$which_out" | head -n 1) (install: pip install manim  OR  curl -LsSf https://astral.sh/uv/install.sh | sh)"
+  errors=$((errors + 1))
 fi
 
 # 3. LaTeX (pdflatex, xelatex, kotex)
@@ -74,11 +67,18 @@ else
   errors=$((errors + 1))
 fi
 
+if command -v dvisvgm &>/dev/null; then
+  ok "dvisvgm ($(command -v dvisvgm))"
+else
+  fail "dvisvgm not found (Manim converts LaTeX output to SVG with it; tlmgr install dvisvgm)"
+  errors=$((errors + 1))
+fi
+
 if command -v xelatex &>/dev/null; then
   if command -v kpsewhich &>/dev/null && kpsewhich kotex.sty &>/dev/null; then
-    ok "Korean LaTeX ready: xelatex + kotex.sty"
+    ok "Korean LaTeX ready: xelatex + kotex.sty (enable with use_korean_tex() from manim_kit)"
   else
-    warn "xelatex found, but kotex.sty missing (install: tlmgr install cjk-ko kotex-utf). Pango Text + MathTex hybrid still works."
+    warn "xelatex found, but kotex.sty missing (tlmgr install collection-langkorean xetexko). Pango Text + MathTex hybrid still works."
   fi
 else
   warn "xelatex not found — Korean inside Tex/MathTex unavailable; Pango Text + MathTex hybrid still works."
@@ -92,34 +92,31 @@ else
   errors=$((errors + 1))
 fi
 
-# 5. Korean & monospace Pango font check (best-effort if manimpango importable)
-font_check_cmd='
-import manimpango
-fonts = set(manimpango.list_fonts())
-ko = [f for f in ("Pretendard", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR", "NanumGothic", "Malgun Gothic", "AppleGothic") if f in fonts]
-mo = [f for f in ("JetBrains Mono", "D2Coding", "SF Mono", "Menlo", "DejaVu Sans Mono", "Liberation Mono") if f in fonts]
+# 5. Korean & monospace Pango fonts, read from the kit's own candidate lists
+if [ "$manim_ready" -eq 1 ]; then
+  font_check_cmd='
+import manim_kit as k
+ko = [f for f in k.KOREAN_FONT_CANDIDATES if f in k.installed_fonts()]
+mo = [f for f in k.MONO_FONT_CANDIDATES if f in k.installed_fonts()]
 print("KO=" + (",".join(ko) if ko else "NONE"))
 print("MONO=" + (",".join(mo) if mo else "NONE"))
 '
-font_out=""
-if python3 -c "import manimpango" 2>/dev/null; then
-  font_out="$(python3 -c "$font_check_cmd" 2>/dev/null || true)"
-elif [ "$manim_ready" -eq 1 ] && [ -n "${uvx_bin:-}" ] && [ -n "${py312_bin:-}" ]; then
-  font_out="$("$uvx_bin" --python "$py312_bin" --from manim python -c "$font_check_cmd" 2>/dev/null || true)"
-fi
-
-if [ -n "$font_out" ]; then
-  ko_fonts="$(echo "$font_out" | awk -F= '/^KO=/{print $2}')"
-  mo_fonts="$(echo "$font_out" | awk -F= '/^MONO=/{print $2}')"
-  if [ "$ko_fonts" != "NONE" ] && [ -n "$ko_fonts" ]; then
-    ok "Korean Pango fonts: $ko_fonts"
+  font_out="$(bash "$RUN_MANIM" --python-exec -c "$font_check_cmd" 2>/dev/null || true)"
+  if [ -n "$font_out" ]; then
+    ko_fonts="$(echo "$font_out" | awk -F= '/^KO=/{print $2}')"
+    mo_fonts="$(echo "$font_out" | awk -F= '/^MONO=/{print $2}')"
+    if [ "$ko_fonts" != "NONE" ] && [ -n "$ko_fonts" ]; then
+      ok "Korean Pango fonts: $ko_fonts"
+    else
+      warn "No preferred Korean Pango font found (install Pretendard or Noto Sans KR)"
+    fi
+    if [ "$mo_fonts" != "NONE" ] && [ -n "$mo_fonts" ]; then
+      ok "Monospace Pango fonts: $mo_fonts"
+    else
+      warn "No preferred monospace font found"
+    fi
   else
-    warn "No preferred Korean Pango font found (install Pretendard or Noto Sans KR)"
-  fi
-  if [ "$mo_fonts" != "NONE" ] && [ -n "$mo_fonts" ]; then
-    ok "Monospace Pango fonts: $mo_fonts"
-  else
-    warn "No preferred monospace font found"
+    warn "Could not query Pango fonts through the kit (lib/manim_kit.py import failed)"
   fi
 fi
 
