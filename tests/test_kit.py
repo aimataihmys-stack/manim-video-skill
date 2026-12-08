@@ -1507,5 +1507,6 @@ class SkipReportingResult(unittest.TextTestResult):
 if __name__ == "__main__":
     print(f"manim {manim.__version__}; korean tex: {KOREAN_TEX_OK} ({KOREAN_TEX_DETAIL}); font: {kit.pick_korean_font()}")
     os.chdir(WORKDIR)
-    runner = unittest.TextTestRunner(verbosity=1, resultclass=SkipReportingResult)
+    verbose = any(arg in ("-v", "--verbose") for arg in sys.argv[1:])
+    runner = unittest.TextTestRunner(verbosity=2 if verbose else 1, resultclass=SkipReportingResult)
     unittest.main(testRunner=runner)
