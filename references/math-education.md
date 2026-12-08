@@ -59,6 +59,21 @@ def right_angle_marker(plane, corner_xy, run_sign=1, rise_sign=1, size=0.20, col
 
 This stays pixel-accurate regardless of `plane.shift(...)`, `plane.scale(...)`, or non-1:1 aspect ratio.
 
+In practice, take the marker together with the whole triangle from the kit. `slope_triangle` returns shapes and labels separately (so labels can leave while the geometry stays), works for negative `dx` / `dy`, and keeps every label outside the triangle:
+
+```python
+from manim_kit import clip_x_for_card, info_card, make_math_plane, slope_triangle
+
+plane = make_math_plane()
+card = info_card("기본 움직임 (1배)", ["가로거리 2", "세로거리 1"]).to_edge(RIGHT, buff=0.36)
+line = plane.plot(lambda x: 0.5 * x, x_range=[0, clip_x_for_card(plane, card)])  # stops before the card
+shapes, labels = slope_triangle(plane, (0, 0), 2, 1, name="1배", h_label="가로 2", v_label="세로 1")
+
+self.play(Create(line), Create(shapes), FadeIn(labels), FadeIn(card))
+self.wait(1.2)
+self.play(FadeOut(labels), shapes.animate.set_opacity(0.25))  # text leaves, unit geometry stays dimmed
+```
+
 ---
 
 ## 3. Classroom Lesson Narrative Arc (6-Stage Template, ~90–150s)

@@ -1,4 +1,4 @@
-"""End-to-end Korean Math smoke-test scene verified on Manim CE v0.20–v0.22+.
+"""End-to-end Korean Math smoke-test scene (verified on Manim CE v0.22.1).
 
 Exercises:
 - Runtime Korean font auto-detection (pick_korean_font)
@@ -7,7 +7,7 @@ Exercises:
 - Preserving 1x unit triangles visibly inside a 2x/3x scaled triangle
 - Ghost-free stage transitions (FadeOut labels separately from shapes)
 - Exact coordinate-geometry right-angle markers
-- Double-brace MathTex TransformMatchingTex + ChangeDecimalToValue counter
+- Split MathTex (separate arguments) + TransformMatchingTex with verified part matching + ChangeDecimalToValue counter
 - Clean Group(*self.mobjects) scene exit
 
 Run:
@@ -41,12 +41,13 @@ from manim import (
     rush_from,
 )
 
-# Make repo-root `lib/manim_kit.py` importable from any working directory
-REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+# scripts/run_manim.sh already puts <skill>/lib on PYTHONPATH; this keeps the example
+# runnable with a plain `manim` command from any working directory as well.
+KIT_DIR = Path(__file__).resolve().parent.parent / "lib"
+if str(KIT_DIR) not in sys.path:
+    sys.path.insert(0, str(KIT_DIR))
 
-from lib.manim_kit import (
+from manim_kit import (  # noqa: E402
     DEEP_NAVY,
     caption_card,
     clip_x_for_card,
@@ -56,6 +57,8 @@ from lib.manim_kit import (
     pick_korean_font,
     safe_fadeout,
     slope_triangle,
+    split_mathtex,
+    tex_match_report,
 )
 
 
@@ -139,9 +142,15 @@ class KoreanSlopeSmokeScene(Scene):
         self.play(u2_shapes.animate.set_opacity(0.45), Create(big2_shapes), FadeIn(big2_labels), run_time=1.1)
         self.wait(1.3)
 
-        # 4. Equation morph (double-brace {{...}}) + verified ChangeDecimalToValue counter
-        eq1 = MathTex(r"m = \frac{{{2}}}{{{4}}}", font_size=44, color=pal.secondary)
-        eq2 = MathTex(r"m = \frac{{{1}}}{{{2}}}", font_size=44, color=pal.accent)
+        # 4. Equation morph + verified ChangeDecimalToValue counter.
+        # Separate arguments are the parts TransformMatchingTex matches on: "m" and "=" stay
+        # in place and the fraction morphs as one piece. (Writing \frac{{{2}}}{{{4}}} would
+        # NOT split on Manim CE >= 0.20.1 and the whole formula would just cross-fade.)
+        eq1 = split_mathtex(r"m", r"=", r"\frac{2}{4}", font_size=44, color=pal.secondary)
+        eq2 = split_mathtex(r"m", r"=", r"\frac{1}{2}", font_size=44, color=pal.accent)
+        report = tex_match_report(eq1, eq2)
+        assert report.matched == ("m", "="), report
+        assert report.source_only == (r"\frac{2}{4}",) and report.target_only == (r"\frac{1}{2}",), report
         eq1.next_to(card, DOWN, buff=0.45)
         eq2.move_to(eq1)
 

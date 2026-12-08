@@ -12,7 +12,7 @@ English-centric Manim guides often mandate `"Menlo"` for all text to avoid Pango
 
 ### Runtime Font Auto-Detection
 
-Detect installed Pango fonts at startup instead of hardcoding a macOS-only name (also available in `lib/manim_kit.py`):
+Detect installed Pango fonts at startup instead of hardcoding a macOS-only name. `lib/manim_kit.py` ships this as `pick_korean_font()` / `pick_mono_font()` (the font list is read once per process and cached); the standalone equivalent is:
 
 ```python
 import manimpango
@@ -98,16 +98,11 @@ row = VGroup(
 
 Verified on Manim CE v0.22.1 with TeX Live `kotex.sty`:
 
+<!-- snippet: korean-tex -->
 ```python
-from manim import Tex, MathTex, TexTemplate, config
+from manim_kit import use_korean_tex
 
-def korean_tex_template() -> TexTemplate:
-    tpl = TexTemplate(tex_compiler="xelatex", output_format=".xdv")
-    tpl.add_to_preamble(r"\usepackage{kotex}")
-    return tpl
-
-# Enable per-mobject or globally for the scene:
-config.tex_template = korean_tex_template()
+use_korean_tex()  # checks xelatex + kotex.sty, then sets config.tex_template for the whole scene
 
 label = Tex(r"기울기 $m = \frac{\Delta y}{\Delta x}$", font_size=36)
 piecewise = MathTex(
@@ -115,22 +110,54 @@ piecewise = MathTex(
 )
 ```
 
-Check availability with `kpsewhich kotex.sty` and `command -v xelatex` (run automatically by `scripts/setup.sh`).
+What `use_korean_tex()` (and the underlying `korean_tex_template()`) take care of:
+
+- **Font match.** With `\usepackage{kotex}` alone, Hangul is set in kotex's default serif (UnBatang), which looks out of place next to Pango sans `Text`. The template adds `\setmainhangulfont` / `\setsanshangulfont` for the same family `pick_korean_font()` returns, wrapped in `\IfFontExistsTF{...}` so a family XeTeX cannot find falls back to the kotex default instead of failing. Pass `font="Noto Serif KR"` to choose a family, `font=False` for the kotex default.
+- **Missing toolchain.** `use_korean_tex()` raises `KoreanTexUnavailable` naming what is missing (`xelatex`, or `kotex.sty`) and how to install it. `use_korean_tex(required=False)` returns `False` instead, so one script can fall back to Option A:
+
+<!-- snippet: korean-tex -->
+```python
+from manim_kit import korean_text, use_korean_tex
+
+if use_korean_tex(required=False):
+    label = Tex(r"기울기 $m$", font_size=36)
+else:
+    label = VGroup(korean_text("기울기", size=28), MathTex("m", font_size=36)).arrange(RIGHT, buff=0.2)
+```
+
+- **Size match.** At the same `font_size` and the same family, Pango `Text` is about `1.34×` larger than kotex `Tex` (measured ratio `1.338`, exported as `TEX_PANGO_SIZE_RATIO`). For Hangul that must look the same size in both pipelines, use `Tex(..., font_size=28 * TEX_PANGO_SIZE_RATIO)` next to `Text(..., font_size=28)`.
+- **Math mode drops bare Hangul.** kotex typesets Hangul only in text mode. `MathTex(r"기울기 = m")` and `Tex(r"$기울기$")` compile without error and render **no Hangul glyphs at all**. Inside math, always write `\text{기울기}`.
+
+Without the kit, the same template is three lines:
+
+<!-- snippet: korean-tex -->
+```python
+tpl = TexTemplate(tex_compiler="xelatex", output_format=".xdv")
+tpl.add_to_preamble(r"\usepackage{kotex}")
+tpl.add_to_preamble(r"\IfFontExistsTF{Pretendard}{\setmainhangulfont{Pretendard}\setsanshangulfont{Pretendard}}{}")
+config.tex_template = tpl
+```
+
+Check availability with `kpsewhich kotex.sty` and `command -v xelatex` (run automatically by `scripts/setup.sh`). In TeX Live, `kotex.sty` ships in `cjk-ko`, the XeTeX backend in `xetexko`, and the default Hangul fonts in `unfonts-core`: `tlmgr install collection-langkorean xetexko`.
 
 ---
 
-## 4. Hidden-`Tex` Mobjects That Crash on Hangul
+## 4. Hidden-`Tex` Mobjects and Hangul
 
-Several Manim mobjects look like plain-text helpers but secretly invoke `Tex`/`MathTex` under `pdflatex`:
+Several Manim mobjects look like plain-text helpers but invoke `Tex`/`MathTex` internally. The middle columns were measured on Manim CE v0.22.1:
 
-| Mobject / Method | Secret Renderer | Crash on Hangul (default `pdflatex`) | Korean-Safe Fix |
-|------------------|-----------------|--------------------------------------|-----------------|
-| `brace.get_text("한글")` | `Tex` | Crashes | `brace.put_at_tip(Text("한글", font=KFONT, font_size=22))` |
-| `BulletedList("항목 1", ...)` | `Tex` | Crashes | Use `korean_bullet_list(...)` (`VGroup` of `Dot` + `Text`) |
-| `BarChart(..., bar_names=["가로", "세로"])` | `Tex` | Crashes | Set `config.tex_template = korean_tex_template()`, or omit `bar_names` and place `Text` under `chart.bars` |
-| `axes.get_x_axis_label("시간")` | `MathTex` | Crashes | Pass a `Text` object: `axes.get_x_axis_label(Text("시간", font=KFONT, font_size=24))` |
-| `MathTex(r"\text{기울기}")` | `MathTex` | Crashes | Set `config.tex_template = korean_tex_template()` or split into `VGroup(Text(...), MathTex(...))` |
-| `Table([["가로", "2"], ...])` | Pango `Paragraph` | Works, but needs Korean font | Pass `element_to_mobject_config={"font": KFONT}` |
+| Mobject / Method | Renderer | Default `pdflatex` | With `use_korean_tex()` | Korean-Safe Without kotex |
+|------------------|----------|--------------------|-------------------------|---------------------------|
+| `brace.get_text("한글")` | `Tex` | Crashes | Works | `brace.put_at_tip(Text("한글", font=KFONT, font_size=22))` |
+| `BulletedList("항목 1", ...)` | `Tex` | Crashes | Works | `korean_bullet_list(...)` (`VGroup` of `Dot` + `Text`) |
+| `BarChart(..., bar_names=["가로", "세로"])` | `Tex` | Crashes | Works | Omit `bar_names` and place `Text` under `chart.bars` |
+| `Title("제목")` | `Tex` | Crashes | Works | `Text(...)` + `Underline` or a plain `Text` title |
+| `MathTex(r"\text{기울기}")` | `MathTex` | Crashes | Works | `VGroup(Text(...), MathTex(...))` |
+| `axes.get_x_axis_label("시간")` | `MathTex` (math mode) | Crashes | **Renders nothing — no error** | `axes.get_x_axis_label(Text("시간", font=KFONT, font_size=24))` |
+| `MathTex(r"기울기 = m")` | `MathTex` (math mode) | Crashes | **Hangul silently dropped** | `MathTex(r"\text{기울기} = m")` under kotex, or `Text` + `MathTex` |
+| `Table([["가로", "2"], ...])` | Pango `Paragraph` | Works, but needs a Korean font | Works | Pass `element_to_mobject_config={"font": KFONT}` |
+
+When any of these fails to compile, run `python3 scripts/tex_doctor.py <log>` (see `references/troubleshooting.md`).
 
 ---
 

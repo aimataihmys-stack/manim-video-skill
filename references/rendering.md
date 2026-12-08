@@ -10,15 +10,32 @@ bash scripts/setup.sh
 
 > Note: Since Manim CE v0.19+, Manim renders video frames via **PyAV** internally; `ffmpeg` is still essential for scene stitching, audio/BGM muxing, GIF export, and contact-sheet visual QA (`scripts/qa_frames.py`).
 
-### Portable Launcher (`uvx` Python 3.12 Fallback)
-When `manim` is not globally installed on `PATH`, use `scripts/run_manim.sh` (or `uvx --python 3.12 --from manim manim`):
+### Portable Launcher (`scripts/run_manim.sh`)
+
+Use the launcher instead of calling `manim` directly; it works whether or not Manim is installed globally:
 
 ```bash
 bash scripts/run_manim.sh -ql script.py SceneName
 bash scripts/run_manim.sh -qh script.py SceneName
+bash scripts/run_manim.sh --python-exec check.py     # plain Python in the same Manim environment
+bash scripts/run_manim.sh --which                    # show the runner that will be used
 ```
 
-Do not let `uvx` default to macOS system Python 3.9 (Manim CE v0.20+ requires Python 3.10+, recommend 3.12).
+How the runner is chosen (the CLI mode and `--python-exec` always agree):
+
+1. `MANIM_RUNNER=uvx` or `MANIM_VERSION` set → `uvx`.
+2. A local Python that can `import manim` (the interpreter behind the `manim` command, then `python3`, then `python`) → `python -m manim`.
+3. Otherwise → `uvx --python <3.12+> --from manim`.
+
+| Variable | Effect |
+|----------|--------|
+| `MANIM_VERSION=0.22.1` | Pin the Manim CE version for the `uvx` runner (default: unpinned — whatever release `uvx` resolves, normally the newest it has cached or can download). Use it to reproduce a render or to test against another release. |
+| `MANIM_UVX=/path/to/uvx` | Use this `uvx` binary (default search: `PATH`, `~/.local/bin`, `/Users/$USER/.local/bin`, `/home/$USER/.local/bin`, Homebrew). |
+| `MANIM_PYTHON=3.12` | Interpreter path or version for `uvx --python` (default: `python3.12`, then `3.13`, `3.11`, else a uv-managed `3.12`). |
+| `MANIM_RUNNER=local\|uvx` | Force one runner. |
+| `MANIM_KIT_PATH=0` | Do not add `<skill>/lib` to `PYTHONPATH` (by default `from manim_kit import ...` works in launched scripts). |
+
+Do not let `uvx` default to macOS system Python 3.9 (Manim CE v0.20+ requires Python 3.10+; `ModuleNotFoundError: importlib_metadata`). Calling `uvx` yourself: `uvx --python 3.12 --from manim manim -ql script.py SceneName`.
 
 ---
 
@@ -45,7 +62,7 @@ manim -ql --disable_caching script.py Scene1
 
 ## 3. `manim.cfg` Project Configuration (Correct CE Section!)
 
-In Manim CE v0.20–v0.22+, **all** render/CLI options (`quality`, `background_color`, `media_dir`, `preview`, `tex_template`) live under **`[CLI]`**. There are **no** `[renderer]` or `[tex]` sections (putting keys there is silently ignored!).
+In Manim CE v0.20–v0.22+, **all** render/CLI options (`quality`, `background_color`, `media_dir`, `preview`, `tex_template`) live under **`[CLI]`**. `[renderer]` and `[tex]` sections do not exist (keys placed there are silently ignored!).
 
 ```ini
 [CLI]
@@ -167,6 +184,7 @@ ffmpeg -y -i scene.mp4 \
    Generate per-beat MP3s with `uvx edge-tts --voice ko-KR-SunHiNeural ...`, measure duration with `ffprobe`, and call `self.add_sound("audio/beat1.mp3")` inside the scene (see `references/korean-and-typography.md`).
 2. **Optional Plugin: `manim-voiceover`**
    Works well for English/ElevenLabs/Azure pipelines (verify compatibility with your installed Manim CE version before adopting):
+   <!-- snippet: skip="needs the optional manim-voiceover plugin, which this skill does not install; not executed against Manim CE 0.22.1" -->
    ```python
    from manim import *
    from manim_voiceover import VoiceoverScene

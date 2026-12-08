@@ -113,21 +113,23 @@ self.play(Create(underline))
 
 ---
 
-## 6. Color Highlighting (Always Split `MathTex` First!)
+## 6. Color Highlighting (Isolate or Split `MathTex` First)
+
+`set_color_by_tex` matches a whole part or an isolated substring **exactly**; on an unsplit formula it colors nothing. Splitting rules: `references/equations.md`.
 
 ```python
 # Method 1: Text with t2c
 msg = Text("기울기는 일정한 변화율이다", font=KFONT, font_size=32, t2c={"기울기": YELLOW, "변화율": BLUE})
 
-# Method 2: MathTex with {{...}} or substrings_to_isolate + set_color_by_tex
+# Method 2: isolate substrings for color only (exact keys; this adds no indexable parts)
 eq = MathTex(
     r"\nabla L = -\frac{\partial L}{\partial w}",
     substrings_to_isolate=[r"\nabla", r"\partial"],
 )
 eq.set_color_by_tex(r"\nabla", BLUE)
-eq.set_color_by_tex(r"\partial", RED)
+eq.set_color_by_tex(r"\partial", RED)  # colors both occurrences
 
-# Method 3: Multi-argument MathTex indexing
+# Method 3: Multi-argument MathTex indexing (use this when a term must move or be boxed)
 eq2 = MathTex(r"a", r"+", r"b", r"=", r"c")
 eq2[0].set_color(RED)
 eq2[2].set_color(BLUE)

@@ -34,7 +34,7 @@ How to turn a research paper into a focused animated explainer (not a narrated s
 
 ```python
 # style.py
-from lib.manim_kit import pick_korean_font, pick_mono_font
+from manim_kit import pick_korean_font, pick_mono_font
 
 BG = "#0D1117"
 PRIMARY = "#58C4DD"    # our model / main concept
@@ -51,7 +51,7 @@ MONO = pick_mono_font()
 
 ## 3. First-Principles Equation Reveal (Verified CE Syntax)
 
-Always isolate terms with `substrings_to_isolate` or `{{...}}` before calling `set_color_by_tex`, and format text operators with `\operatorname{}`:
+Isolate the symbols first (`substrings_to_isolate` is enough for color/opacity — it tags every occurrence but adds no indexable parts), then address them by their exact key. Format text operators with `\operatorname{}`:
 
 ```python
 eq = MathTex(
@@ -67,9 +67,13 @@ for sym, color, caption_text in [
     ("K", SECONDARY, "Key: 각 토큰이 무엇을 담고 있는가?"),
     ("V", ACCENT, "Value: 실제로 전달할 정보"),
 ]:
-    part = eq.get_parts_by_tex(sym)
     note = Text(caption_text, font=KFONT, font_size=26, color=color).next_to(eq, DOWN, buff=0.65)
-    self.play(part.animate.set_color(color).set_opacity(1.0), FadeIn(note, shift=UP * 0.1), run_time=0.9)
+    # Both occurrences of the symbol light up (get_parts_by_tex() no longer exists in CE v0.20+)
+    self.play(
+        eq.animate.set_color_by_tex(sym, color).set_opacity_by_tex(sym, 1.0),
+        FadeIn(note, shift=UP * 0.1),
+        run_time=0.9,
+    )
     self.wait(1.6)
     self.play(FadeOut(note), run_time=0.45)
 

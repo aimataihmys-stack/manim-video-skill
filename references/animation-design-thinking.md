@@ -36,7 +36,7 @@ Every sentence defines order, duration, and what must appear on screen at that i
 |-------------|----------------------------|
 | Korean headline / caption / card | `FadeIn(..., shift=...)`, `GrowFromCenter`, `ReplacementTransform` (avoid `Write`) |
 | Geometric line / curve / polygon | `Create`, `GrowArrow`, `DrawBorderThenFill` |
-| Formula entry & algebraic step | `Write(MathTex)`, `TransformMatchingTex` (with `{{...}}` isolation) |
+| Formula entry & algebraic step | `Write(MathTex)`, `TransformMatchingTex` (terms split into separate arguments or `{{...}}` groups) |
 | Dissimilar shape swap | `FadeTransform` (cleaner than morphing blobs with `Transform`) |
 | Repeat/copy geometric unit | `TransformFromCopy` |
 | Spotlight existing element | `Indicate`, `Circumscribe`, `Flash`, `ShowPassingFlash` |
@@ -71,7 +71,7 @@ Start drawing the key shape `0.2–0.4s` before the narration names it so the vi
 ## 4. Equation Decomposition ("Dim and Reveal")
 
 Instead of writing a scary formula blind from left to right:
-1. Isolate terms with `{{...}}` (`MathTex(r"{{y}} = {{m}}{{x}} + {{b}}")`).
+1. Isolate terms with `{{...}}` — each `{{` after a space (`MathTex(r"{{y}} = {{m}} {{x}} + {{b}}")`) — or pass them as separate arguments.
 2. Reveal the full destination dimly at `opacity=0.20`.
 3. Brighten each term to `1.0` in **conceptual order** (meaning first, symbol second), pairing it with a brief label or geometric highlight, then settle previous terms to `0.55` before brightening the completed formula.
 

@@ -38,7 +38,22 @@
 | **Deep Navy Classroom** *(default)* | `#0F1422` | `#4CC9F0` | `#80ED99` | `#FFD166` | `#F4F7FB` / `#AAB7C8` | Korean math & STEM lessons |
 | **Classic 3B1B** | `#1C1C1C` | `#58C4DD` | `#83C167` | `#FFFF00` | `#FFFFFF` / `#9CA3AF` | General math, CS, proofs |
 | **Bright Whiteboard** | `#F8FAFC` | `#1D4ED8` | `#0F766E` | `#D97706` | `#0F172A` / `#475569` | Bright classroom projector |
-| **Okabe-Ito Colorblind-Safe** | `#12161F` | `#56B4E9` | `#E69F00` | `#F0E442` | `#F8FAFC` / `#94A3B8` | Colorblind-accessible charts (avoids Red/Green confusion) |
+| **Okabe-Ito Colorblind-Safe** | `#12161F` | `#56B4E9` | `#009E73` | `#F0E442` | `#F8FAFC` / `#94A3B8` | Colorblind-accessible charts (run `#E69F00` vs rise `#009E73` instead of red vs green) |
+
+The kit's helpers (`korean_text`, `caption_card`, `label_box`, `info_card`, `slope_triangle`, ...) take their colors from one palette. Switch all of them at once instead of passing `palette=` to every call:
+
+```python
+from manim_kit import BRIGHT_WHITEBOARD, caption_card, info_card, korean_text, set_default_palette
+
+set_default_palette(BRIGHT_WHITEBOARD)  # every kit helper now defaults to this palette
+self.camera.background_color = BRIGHT_WHITEBOARD.bg
+
+title = korean_text("밝은 칠판 테마", size=40)  # palette text color
+card = info_card("핵심", ["가로 2", "세로 1"])  # palette panel / primary / text / muted
+cap = caption_card("자막 글자색은 팔레트의 caption_text 를 따릅니다.")  # caption_bg + caption_text
+```
+
+A custom `Palette(...)` may leave `caption_text` unset; the caption then uses whichever of `text` / `bg` contrasts more with `caption_bg`.
 
 ---
 

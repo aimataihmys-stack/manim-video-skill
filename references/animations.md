@@ -44,9 +44,10 @@ self.play(FadeTransformPieces(group1, group2))
 # TransformFromCopy keeps source on screen while animating a copy into target
 self.play(TransformFromCopy(unit_tri_1, unit_tri_2))
 
-# TransformMatchingTex — MUST split MathTex with {{...}} or separate args
-eq1 = MathTex(r"{{a^2}} + {{b^2}} = {{c^2}}")
-eq2 = MathTex(r"{{a^2}} = {{c^2}} - {{b^2}}")
+# TransformMatchingTex — matches top-level parts by their exact tex_string, so split the
+# MathTex into separate arguments (or {{...}} groups; see references/equations.md)
+eq1 = MathTex(r"a^2", r"+", r"b^2", r"=", r"c^2")
+eq2 = MathTex(r"a^2", r"=", r"c^2", r"-", r"b^2")
 self.play(TransformMatchingTex(eq1, eq2, key_map={"+": "-"}, path_arc=PI / 3))
 
 # TransformMatchingShapes — match geometric shapes/text by submobject shape

@@ -165,7 +165,7 @@ stream = StreamLines(
 self.add(stream)
 stream.start_animation(warm_up=True, flow_speed=1.5)
 self.wait(3.0)
-stream.end_animation()
+self.play(stream.end_animation())  # returns an animation; calling it without play() does nothing
 ```
 
 ---
