@@ -1,0 +1,12 @@
+This is XeTeX, Version 3.141592653-2.6-0.999998 (TeX Live 2026) (preloaded format=xelatex 2026.5.5)  8 DEC 2026 23:21
+
+! Package microtype Error: Disabling ligatures of a font is only possible
+(microtype)                with pdftex version 1.30 or newer.
+(microtype)                Ignoring \DisableLigatures.
+
+See the microtype package documentation for explanation.
+Type  H <return>  for immediate help.
+ ...                                              
+                                                  
+l.21 \DisableLigatures{encoding = *, family = * }
+                                                 

@@ -1,0 +1,5 @@
+This is pdfTeX, Version 3.141592653-2.6-1.40.29 (TeX Live 2026) (preloaded format=latex 2026.5.5)  8 DEC 2026 23:13
+
+! Misplaced alignment tab character &.
+l.7 \special{dvisvgm:raw <g id='unique000'>}a &
+                                                b\special{dvisvgm:raw </g>}

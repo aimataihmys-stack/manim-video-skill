@@ -1,0 +1,10 @@
+This is pdfTeX, Version 3.141592653-2.6-1.40.29 (TeX Live 2026) (preloaded format=latex 2026.5.5)  8 DEC 2026 23:13
+
+! LaTeX Error: \begin{align*} on input line 6 ended by \end{document}.
+
+See the LaTeX manual or LaTeX Companion for explanation.
+Type  H <return>  for immediate help.
+ ...                                              
+                                                  
+l.9 \end{document}
+                  

@@ -1,0 +1,123 @@
+{
+  "unicode_pdflatex": {
+    "rules": [
+      "korean-under-pdflatex"
+    ]
+  },
+  "nonraw_theta": {
+    "rules": [
+      "nonraw-string"
+    ],
+    "tex": true
+  },
+  "nonraw_frac": {
+    "rules": [
+      "nonraw-string"
+    ],
+    "tex": true
+  },
+  "isolate_cut_frac": {
+    "rules": [
+      "isolation-cut-command"
+    ]
+  },
+  "isolate_cut_right": {
+    "rules": [
+      "isolation-cut-command"
+    ]
+  },
+  "undefined_cs_typo": {
+    "rules": [
+      "undefined-command"
+    ]
+  },
+  "mathscr_missing": {
+    "rules": [
+      "undefined-command"
+    ]
+  },
+  "missing_sty": {
+    "rules": [
+      "missing-package"
+    ]
+  },
+  "missing_dollar": {
+    "rules": [
+      "math-in-text-mode"
+    ]
+  },
+  "text_underscore": {
+    "rules": [
+      "math-in-text-mode"
+    ]
+  },
+  "frac_in_tex": {
+    "rules": [
+      "math-in-text-mode"
+    ]
+  },
+  "align_tab_in_tex": {
+    "rules": [
+      "misplaced-ampersand"
+    ]
+  },
+  "cases_extra_tab": {
+    "rules": [
+      "too-many-columns"
+    ]
+  },
+  "amp_in_mathtex_split": {
+    "rules": [
+      "split-before-rule"
+    ]
+  },
+  "hline_split": {
+    "rules": [
+      "split-before-rule"
+    ]
+  },
+  "blank_line_in_math": {
+    "rules": [
+      "blank-line-in-math"
+    ]
+  },
+  "dollar_in_mathtex": {
+    "rules": [
+      "brace-or-delimiter"
+    ]
+  },
+  "double_superscript": {
+    "rules": [
+      "double-script"
+    ]
+  },
+  "fontspec_missing_font": {
+    "rules": [
+      "font-not-found"
+    ]
+  },
+  "microtype_xelatex": {
+    "rules": [
+      "pdftex-only-preamble"
+    ]
+  },
+  "unbalanced_env": {
+    "rules": [
+      "unclosed-environment"
+    ]
+  },
+  "undefined_env": {
+    "rules": [
+      "undefined-environment"
+    ]
+  },
+  "text_hash": {
+    "rules": [
+      "unescaped-special-char"
+    ]
+  },
+  "percent_comment": {
+    "rules": [],
+    "tex": true
+  }
+}
